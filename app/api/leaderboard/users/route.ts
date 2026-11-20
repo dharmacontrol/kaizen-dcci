@@ -1,85 +1,209 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
+import mongoose from "mongoose";
 import { authOptions } from "@/lib/auth";
+import { getAuthorizedActor } from "@/lib/authz";
 import connectToDatabase from "@/lib/mongodb";
+import Department from "@/models/Department";
 import User from "@/models/User";
-import PointLog from "@/models/PointLog";
+import {
+  computeMyRankSummary,
+  parseLeaderboardPeriodType,
+  rankAndComputeDeltas,
+  resolveDateBoundsFromPeriods,
+  resolvePeriodRanges,
+} from "@/lib/leaderboardHelpers";
+import {
+  aggregatePointLogTotals,
+  aggregateUserSuggestionMetrics,
+  normalizeCategoryFilter,
+  normalizeWorkTypeFilter,
+} from "@/lib/leaderboardServer";
+
+interface PopulatedUserDoc {
+  _id: mongoose.Types.ObjectId;
+  name?: string;
+  nik?: string;
+  profilePicture?: string | null;
+  department?: { _id?: mongoose.Types.ObjectId; name?: string } | null;
+}
 
 export async function GET(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions);
-    if (!session) {
+    const actor = await getAuthorizedActor(session);
+    if (!actor) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     await connectToDatabase();
-    const url = new URL(req.url);
-    const queryPeriod = url.searchParams.get("period");
-    
-    let period = queryPeriod;
-    if (!period) {
-      const now = new Date();
-      period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    void Department.modelName;
+
+    const { searchParams } = new URL(req.url);
+    const periodType = parseLeaderboardPeriodType(searchParams.get("periodType"));
+    const periodValue =
+      searchParams.get("periodValue") || searchParams.get("period") || undefined;
+    const departmentParam = searchParams.get("department") || "all";
+    const workType = normalizeWorkTypeFilter(searchParams.get("workType"));
+    const category = normalizeCategoryFilter(searchParams.get("category"));
+    const search = (searchParams.get("search") || "").trim().toLowerCase();
+
+    const range = resolvePeriodRanges(periodType, periodValue);
+
+    const userQuery: Record<string, unknown> = {};
+    if (departmentParam !== "all") {
+      if (!mongoose.Types.ObjectId.isValid(departmentParam)) {
+        return NextResponse.json({
+          periodLabel: range.label,
+          entries: [],
+          myRank: null,
+        });
+      }
+      userQuery.department = new mongoose.Types.ObjectId(departmentParam);
     }
 
-    // Aggregate points per user for the specified period
-    const aggregated = await PointLog.aggregate([
-      { $match: { period: period } },
-      { $group: { _id: "$user", personalPoints: { $sum: "$points" } } },
-      { $sort: { personalPoints: -1 } },
-      { $limit: 10 },
-      {
-        $lookup: {
-          from: "users",
-          localField: "_id",
-          foreignField: "_id",
-          as: "userDetails"
-        }
-      },
-      { $unwind: "$userDetails" },
-      {
-        $lookup: {
-          from: "departments",
-          localField: "userDetails.department",
-          foreignField: "_id",
-          as: "departmentDetails"
-        }
-      },
-      { $unwind: { path: "$departmentDetails", preserveNullAndEmptyArrays: true } },
-      {
-        $project: {
-          _id: 1,
-          name: "$userDetails.name",
-          personalPoints: 1,
-          department: {
-            _id: "$departmentDetails._id",
-            name: "$departmentDetails.name"
-          }
-        }
-      }
+    const scopedUsers = (await User.find(userQuery)
+      .populate("department", "name")
+      .select("name nik profilePicture department")
+      .lean()) as unknown as PopulatedUserDoc[];
+
+    const userIds = scopedUsers.map(
+      (u) => new mongoose.Types.ObjectId(String(u._id))
+    );
+
+    const [currentPointsMap, currentMetricsMap] = await Promise.all([
+      aggregatePointLogTotals({
+        groupBy: "user",
+        periods: range.periods,
+        workType,
+        category,
+        scopedIds: userIds,
+      }),
+      aggregateUserSuggestionMetrics({
+        startDate: range.startDate,
+        endDate: range.endDate,
+        workType,
+        category,
+        userIds,
+      }),
     ]);
 
-    // If no points in this period, fallback to empty array or some users with 0 points
-    // Let's just return what we aggregated. If empty, the UI will handle it or we can return top users with 0 points.
-    if (aggregated.length === 0) {
-      const fallbackUsers = await User.find()
-        .populate("department", "name")
-        .limit(10)
-        .select("name department")
-        .lean();
-      
-      const formattedFallback = fallbackUsers.map(u => ({
-        _id: u._id,
-        name: u.name,
-        personalPoints: 0,
-        department: u.department
-      }));
-      return NextResponse.json(formattedFallback);
+    let previousRanks: Map<string, number> | null = null;
+    if (range.prevPeriods !== null) {
+      const prevBounds = resolveDateBoundsFromPeriods(range.prevPeriods);
+      const [prevPointsMap, prevMetricsMap] = await Promise.all([
+        aggregatePointLogTotals({
+          groupBy: "user",
+          periods: range.prevPeriods,
+          workType,
+          category,
+          scopedIds: userIds,
+        }),
+        aggregateUserSuggestionMetrics({
+          startDate: prevBounds.startDate,
+          endDate: prevBounds.endDate,
+          workType,
+          category,
+          userIds,
+        }),
+      ]);
+
+      const prevActive = scopedUsers
+        .map((u) => {
+          const id = String(u._id);
+          const pts = prevPointsMap.get(id) ?? 0;
+          const metrics = prevMetricsMap.get(id);
+          return {
+            id,
+            name: u.name || "",
+            points: pts,
+            approvedCount: metrics?.approvedCount ?? 0,
+            totalSubmissions: metrics?.totalSubmissions ?? 0,
+          };
+        })
+        .filter((item) => item.points > 0 || item.totalSubmissions > 0);
+
+      const prevRanked = rankAndComputeDeltas(prevActive, null);
+      previousRanks = new Map(prevRanked.map((item) => [item.id, item.rank]));
     }
 
-    return NextResponse.json(aggregated);
-  } catch (error: any) {
+    const combined = scopedUsers.map((u) => {
+      const id = String(u._id);
+      const metrics = currentMetricsMap.get(id);
+      const dept =
+        u.department && u.department._id
+          ? {
+              _id: String(u.department._id),
+              name: u.department.name || "Unknown",
+            }
+          : null;
+
+      return {
+        id,
+        _id: id,
+        name: u.name || "",
+        nik: u.nik || "",
+        profilePicture: u.profilePicture ?? null,
+        department: dept,
+        points: currentPointsMap.get(id) ?? 0,
+        approvedCount: metrics?.approvedCount ?? 0,
+        totalSubmissions: metrics?.totalSubmissions ?? 0,
+        avgScore: metrics?.avgScore ?? 0,
+        totalCostImpact: metrics?.totalCostImpact ?? 0,
+      };
+    });
+
+    const ranked = rankAndComputeDeltas(combined, previousRanks);
+    const myRank = computeMyRankSummary(ranked, actor.userId);
+
+    const filteredEntries = search
+      ? ranked.filter(
+          (entry) =>
+            entry.name.toLowerCase().includes(search) ||
+            entry.nik.toLowerCase().includes(search)
+        )
+      : ranked;
+
+    const entries = filteredEntries.map(
+      ({
+        _id,
+        name,
+        nik,
+        profilePicture,
+        department,
+        points,
+        approvedCount,
+        totalSubmissions,
+        avgScore,
+        totalCostImpact,
+        rank,
+        rankDelta,
+      }) => ({
+        _id,
+        name,
+        nik,
+        profilePicture,
+        department,
+        points,
+        approvedCount,
+        totalSubmissions,
+        avgScore,
+        totalCostImpact,
+        rank,
+        rankDelta,
+      })
+    );
+
+    return NextResponse.json({
+      periodLabel: range.label,
+      entries,
+      myRank,
+    });
+  } catch (error) {
     console.error("GET users leaderboard error:", error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Internal Server Error" },
+      { status: 500 }
+    );
   }
 }

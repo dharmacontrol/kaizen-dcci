@@ -36,7 +36,11 @@ export default function AdminDashboard() {
   useEffect(() => {
     fetch("/api/leaderboard")
       .then((res) => res.json())
-      .then((data) => setLeaderboard(data.slice(0, 3)))
+      .then((data) =>
+        setLeaderboard(
+          Array.isArray(data) ? data.slice(0, 3) : (data?.entries ?? []).slice(0, 3)
+        )
+      )
       .catch((err) => console.error(err));
 
     fetch("/api/dashboard/stats")
