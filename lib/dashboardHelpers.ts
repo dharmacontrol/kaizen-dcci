@@ -302,9 +302,11 @@ export function buildLastSixMonthBuckets(
 ): { year: number; month: number; name: string; startDate: Date }[] {
   const buckets: { year: number; month: number; name: string; startDate: Date }[] = [];
   for (let offset = 5; offset >= 0; offset--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
-    const year = d.getFullYear();
-    const month = d.getMonth() + 1;
+    const d = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - offset, 1, 0, 0, 0, 0)
+    );
+    const year = d.getUTCFullYear();
+    const month = d.getUTCMonth() + 1;
     buckets.push({
       year,
       month,

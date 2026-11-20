@@ -94,8 +94,9 @@ export async function GET() {
     const departmentName = currentUser.department?.name ?? null;
     const now = new Date();
     const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const endOfMonth = new Date(
+    // Match POST /api/suggestions local-month bounds for monthly submission quota
+    const quotaStartOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const quotaEndOfMonth = new Date(
       now.getFullYear(),
       now.getMonth() + 1,
       0,
@@ -107,16 +108,21 @@ export async function GET() {
 
     const userObjectId = new mongoose.Types.ObjectId(actor.userId);
     const monthRange = resolvePeriodRanges("month", undefined, now);
+    const monthStart = monthRange.startDate ?? quotaStartOfMonth;
+    const monthEnd = monthRange.endDate ?? quotaEndOfMonth;
+    const attentionSelect =
+      "title status category workType reviewNote reviewedAt updatedAt createdAt";
 
     const [
       quotaUsed,
       myStatusRows,
-      attentionDocs,
+      attentionRevisionDocs,
+      attentionDraftDocs,
       recentDocs,
       allUsersForRank,
     ] = await Promise.all([
       Suggestion.countDocuments(
-        buildMonthlyQuotaQuery(actor.userId, startOfMonth, endOfMonth)
+        buildMonthlyQuotaQuery(actor.userId, quotaStartOfMonth, quotaEndOfMonth)
       ),
       Suggestion.aggregate<{
         _id: string;
@@ -134,11 +140,17 @@ export async function GET() {
       ]),
       Suggestion.find({
         author: userObjectId,
-        status: { $in: ["Draft", "Revision"] },
+        status: "Revision",
       })
-        .select(
-          "title status category workType reviewNote reviewedAt updatedAt createdAt"
-        )
+        .select(attentionSelect)
+        .sort({ updatedAt: -1 })
+        .limit(10)
+        .lean(),
+      Suggestion.find({
+        author: userObjectId,
+        status: "Draft",
+      })
+        .select(attentionSelect)
         .sort({ updatedAt: -1 })
         .limit(10)
         .lean(),
@@ -153,6 +165,11 @@ export async function GET() {
         { _id: mongoose.Types.ObjectId; name?: string }[]
       >,
     ]);
+
+    const attentionDocs = [...attentionRevisionDocs, ...attentionDraftDocs].slice(
+      0,
+      10
+    );
 
     const myCounts: DashboardMyCounts = {
       draft: 0,
@@ -339,20 +356,20 @@ export async function GET() {
           Suggestion.countDocuments({
             department: deptObjectId,
             status: { $ne: "Draft" },
-            ...buildMonthSubmittedMatch(startOfMonth, endOfMonth),
+            ...buildMonthSubmittedMatch(monthStart, monthEnd),
           }),
           Suggestion.countDocuments({
             department: deptObjectId,
             status: "Approved",
             $or: [
-              { reviewedAt: { $gte: startOfMonth, $lte: endOfMonth } },
+              { reviewedAt: { $gte: monthStart, $lte: monthEnd } },
               {
                 reviewedAt: { $exists: false },
-                updatedAt: { $gte: startOfMonth, $lte: endOfMonth },
+                updatedAt: { $gte: monthStart, $lte: monthEnd },
               },
               {
                 reviewedAt: null,
-                updatedAt: { $gte: startOfMonth, $lte: endOfMonth },
+                updatedAt: { $gte: monthStart, $lte: monthEnd },
               },
             ],
           }),
@@ -461,7 +478,7 @@ export async function GET() {
         ]),
         Suggestion.countDocuments({
           status: { $ne: "Draft" },
-          ...buildMonthSubmittedMatch(startOfMonth, endOfMonth),
+          ...buildMonthSubmittedMatch(monthStart, monthEnd),
         }),
         Suggestion.distinct("author", { status: { $ne: "Draft" } }),
         User.countDocuments(),

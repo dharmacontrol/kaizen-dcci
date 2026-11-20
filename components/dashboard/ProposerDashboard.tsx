@@ -40,6 +40,7 @@ export default function ProposerDashboard({
       ? Math.min(100, Math.round((stats.quota.used / stats.quota.max) * 100))
       : 0;
   const quotaRemaining = Math.max(0, stats.quota.max - stats.quota.used);
+  const totalAttentionCount = stats.myCounts.revision + stats.myCounts.draft;
 
   return (
     <div className="space-y-6">
@@ -243,7 +244,9 @@ export default function ProposerDashboard({
             </p>
           </div>
           <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200 self-start">
-            {stats.myAttentionItems.length} item
+            {totalAttentionCount > stats.myAttentionItems.length
+              ? `Menampilkan ${stats.myAttentionItems.length} dari ${totalAttentionCount} item`
+              : `${totalAttentionCount} item`}
           </span>
         </div>
 

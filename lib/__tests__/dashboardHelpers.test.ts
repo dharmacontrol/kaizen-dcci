@@ -96,4 +96,18 @@ test("computeApprovalRate, computeAgeDays, and buildLastSixMonthBuckets handle e
   assert.equal(buckets.length, 6);
   assert.equal(buckets[0].name, "Jun 2026");
   assert.equal(buckets[5].name, "Nov 2026");
+
+  // UTC/local boundary: 2026-11-30T20:00:00Z is 2026-12-01 03:00 in UTC+7,
+  // but must resolve to the UTC Nov 2026 bucket to match MongoDB $month/$year.
+  const utcBoundaryNow = new Date("2026-11-30T20:00:00.000Z");
+  const utcBuckets = buildLastSixMonthBuckets(utcBoundaryNow);
+  assert.equal(utcBuckets.length, 6);
+  assert.equal(utcBuckets[0].name, "Jun 2026");
+  assert.equal(utcBuckets[0].year, 2026);
+  assert.equal(utcBuckets[0].month, 6);
+  assert.equal(utcBuckets[0].startDate.toISOString(), "2026-06-01T00:00:00.000Z");
+  assert.equal(utcBuckets[5].name, "Nov 2026");
+  assert.equal(utcBuckets[5].year, 2026);
+  assert.equal(utcBuckets[5].month, 11);
+  assert.equal(utcBuckets[5].startDate.toISOString(), "2026-11-01T00:00:00.000Z");
 });
