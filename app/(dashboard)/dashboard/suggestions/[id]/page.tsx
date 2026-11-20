@@ -16,10 +16,14 @@ import {
   Info,
   ChevronDown,
   ChevronUp,
+  RotateCcw,
+  Pencil,
   X
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { getCategoryMeta, isCostCategory } from "@/lib/suggestionConstants";
+import { extractId } from "@/lib/authzHelpers";
 
 const EMPTY_ASSESSMENT = {
   original: 0,
@@ -57,7 +61,11 @@ export default function SuggestionDetailPage() {
   const [assessmentModalOpen, setAssessmentModalOpen] = useState(false);
   const [showGuidance, setShowGuidance] = useState(false);
   const [assessmentData, setAssessmentData] = useState(EMPTY_ASSESSMENT);
-  const [reviewAction, setReviewAction] = useState<"approve" | "reject" | null>(null);
+  const [approveNote, setApproveNote] = useState("");
+  const [decisionModalMode, setDecisionModalMode] = useState<"Revision" | "Rejected" | null>(null);
+  const [decisionNote, setDecisionNote] = useState("");
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [reviewAction, setReviewAction] = useState<"approve" | "revision" | "reject" | null>(null);
 
   const fetchSuggestion = useCallback(async (showLoading = false) => {
     if (showLoading) setIsLoading(true);
@@ -104,29 +112,60 @@ export default function SuggestionDetailPage() {
 
   const handleOpenAssessment = () => {
     setAssessmentData(EMPTY_ASSESSMENT);
+    setApproveNote("");
     setShowGuidance(false);
     setAssessmentModalOpen(true);
   };
 
-  const handleReject = async () => {
-    if (!window.confirm("Tolak suggestion ini? Pengaju akan menerima notifikasi penolakan.")) return;
+  const handleOpenDecisionModal = (mode: "Revision" | "Rejected") => {
+    setDecisionModalMode(mode);
+    setDecisionNote("");
+    setDecisionError(null);
+  };
 
-    setReviewAction("reject");
+  const handleCloseDecisionModal = () => {
+    if (reviewAction) return;
+    setDecisionModalMode(null);
+    setDecisionNote("");
+    setDecisionError(null);
+  };
+
+  const handleSubmitDecision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!decisionModalMode) return;
+
+    const trimmedNote = decisionNote.trim();
+    if (!trimmedNote) {
+      setDecisionError(
+        decisionModalMode === "Revision"
+          ? "Catatan revisi wajib diisi agar pengaju tahu bagian yang perlu diperbaiki."
+          : "Alasan penolakan wajib diisi."
+      );
+      return;
+    }
+
+    setDecisionError(null);
+    setReviewAction(decisionModalMode === "Revision" ? "revision" : "reject");
     try {
       const res = await fetch(`/api/suggestions/${suggestionId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "Rejected" }),
+        body: JSON.stringify({
+          status: decisionModalMode,
+          reviewNote: trimmedNote,
+        }),
       });
       if (res.ok) {
+        setDecisionModalMode(null);
+        setDecisionNote("");
         await fetchSuggestion(false);
       } else {
         const data = await res.json();
-        alert(data.error || "Gagal menolak suggestion");
+        setDecisionError(data.error || "Gagal menyimpan keputusan review.");
       }
     } catch (err) {
       console.error(err);
-      alert("Terjadi kesalahan");
+      setDecisionError("Terjadi kesalahan saat mengirim keputusan.");
     } finally {
       setReviewAction(null);
     }
@@ -162,13 +201,21 @@ export default function SuggestionDetailPage() {
 
     setReviewAction("approve");
     try {
+      const trimmedApproveNote = approveNote.trim();
       const res = await fetch(`/api/suggestions/${suggestionId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           status: "Approved",
-          assessment: { original, hoshinKanri, yokoten, sqcdmpe },
+          assessment: {
+            original,
+            hoshinKanri,
+            yokoten,
+            sqcdmpe,
+            notes: trimmedApproveNote,
+          },
           costImpact,
+          reviewNote: trimmedApproveNote,
         }),
       });
       if (res.ok) {
@@ -237,8 +284,21 @@ export default function SuggestionDetailPage() {
     return name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
   };
 
-  const canManage = session?.user?.permissions?.canManageSuggestions ?? false;
+  const canManage = Boolean(session?.user?.permissions?.canManageSuggestions);
+  const canManageAll =
+    session?.user?.permissions?.canManageAllDepartments ??
+    Boolean(session?.user?.permissions?.canManageSystem);
+  const isSameDept =
+    Boolean(session?.user?.department) &&
+    extractId(suggestion.department) === session?.user?.department;
+  const canReviewThis = canManage && (canManageAll || isSameDept);
+  const isAuthor =
+    Boolean(session?.user?.id) &&
+    extractId(suggestion.author) === session?.user?.id;
   const isPendingReview = suggestion.status === "Pending";
+  const categoryMeta = getCategoryMeta(suggestion.category);
+  const reviewerNoteText = suggestion.reviewNote || suggestion.assessment?.notes || "";
+  const isCostSuggestion = isCostCategory(suggestion.category);
 
   const totalKolom1 = assessmentData.original + assessmentData.hoshinKanri + assessmentData.yokoten;
   const totalSQCDMPE = Object.values(assessmentData.sqcdmpe).reduce((a, b) => a + b, 0);
@@ -316,24 +376,102 @@ export default function SuggestionDetailPage() {
         {/* LEFT COLUMN: MAIN CONTENT */}
         <div className="lg:col-span-2 space-y-6">
 
+          {/* Reviewer Note Banner for Revision or Rejected */}
+          {(suggestion.status === "Revision" || suggestion.status === "Rejected") && (
+            <div
+              className={`rounded-3xl p-5 md:p-6 border flex flex-col sm:flex-row sm:items-start justify-between gap-4 ${
+                suggestion.status === "Revision"
+                  ? "bg-blue-50 border-blue-200 text-blue-950"
+                  : "bg-red-50 border-red-200 text-red-950"
+              }`}
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className={`mt-0.5 shrink-0 ${
+                    suggestion.status === "Revision" ? "text-blue-600" : "text-red-600"
+                  }`}
+                >
+                  {suggestion.status === "Revision" ? (
+                    <AlertCircle className="w-5 h-5" />
+                  ) : (
+                    <XCircle className="w-5 h-5" />
+                  )}
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3 className="text-sm font-bold">
+                    {suggestion.status === "Revision"
+                      ? "Catatan Reviewer — Perlu Revisi"
+                      : "Catatan Reviewer — Usulan Ditolak"}
+                  </h3>
+                  <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
+                    {reviewerNoteText || "Tidak ada catatan tambahan dari reviewer."}
+                  </p>
+                  {(suggestion.reviewedBy?.name || suggestion.reviewedAt) && (
+                    <p
+                      className={`text-xs font-medium pt-1 ${
+                        suggestion.status === "Revision" ? "text-blue-700" : "text-red-700"
+                      }`}
+                    >
+                      {suggestion.reviewedBy?.name ? `Oleh ${suggestion.reviewedBy.name}` : ""}
+                      {suggestion.reviewedBy?.name && suggestion.reviewedAt ? " • " : ""}
+                      {suggestion.reviewedAt ? formatDate(suggestion.reviewedAt) : ""}
+                    </p>
+                  )}
+                </div>
+              </div>
+              {suggestion.status === "Revision" && isAuthor && (
+                <Link
+                  href={`/dashboard/suggestions/${suggestion._id}/edit`}
+                  className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 text-white text-sm font-bold rounded-xl hover:bg-blue-700 transition-colors shadow-sm"
+                >
+                  <Pencil className="w-4 h-4" />
+                  Perbaiki Usulan
+                </Link>
+              )}
+            </div>
+          )}
+
           {/* Detail Masalah & Solusi */}
           <div className="bg-white rounded-3xl p-6 md:p-8 shadow-sm border border-gray-100 space-y-8">
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pb-6 border-b border-gray-100">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4 pb-6 border-b border-gray-100">
               <div>
-                <p className="text-xs text-gray-400 font-bold uppercase tracking-wider mb-1">Kategori</p>
-                <p className="text-sm font-bold text-slate-800 line-clamp-1" title={suggestion.category}>{suggestion.category.split('/')[0].trim()}</p>
+                <p className="text-xs text-gray-400 font-bold uppercase tracking-wider mb-1.5">Kategori</p>
+                <span
+                  title={categoryMeta.label}
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${categoryMeta.badgeClass}`}
+                >
+                  {categoryMeta.label}
+                </span>
               </div>
               <div>
-                <p className="text-xs text-gray-400 font-bold uppercase tracking-wider mb-1">Departemen</p>
+                <p className="text-xs text-gray-400 font-bold uppercase tracking-wider mb-1.5">Area Kerja</p>
+                {suggestion.workType ? (
+                  <span
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+                      suggestion.workType === "Office"
+                        ? "bg-sky-50 text-sky-700 border-sky-200"
+                        : "bg-orange-50 text-orange-700 border-orange-200"
+                    }`}
+                  >
+                    {suggestion.workType}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-500 border border-gray-200">
+                    Belum Diisi
+                  </span>
+                )}
+              </div>
+              <div>
+                <p className="text-xs text-gray-400 font-bold uppercase tracking-wider mb-1.5">Departemen</p>
                 <p className="text-sm font-bold text-slate-800">{suggestion.department?.name || "-"}</p>
               </div>
               <div>
-                <p className="text-xs text-gray-400 font-bold uppercase tracking-wider mb-1">Tanggal Pengajuan</p>
+                <p className="text-xs text-gray-400 font-bold uppercase tracking-wider mb-1.5">Tanggal Pengajuan</p>
                 <p className="text-sm font-bold text-slate-800">{formatDate(suggestion.createdAt)}</p>
               </div>
               <div>
-                <p className="text-xs text-gray-400 font-bold uppercase tracking-wider mb-1">Status Validasi</p>
+                <p className="text-xs text-gray-400 font-bold uppercase tracking-wider mb-1.5">Status Validasi</p>
                 <p className="text-sm font-bold text-slate-800">{suggestion.status === "Approved" ? "Disetujui" : (suggestion.status === "Pending" ? "Menunggu" : suggestion.status)}</p>
               </div>
             </div>
@@ -380,10 +518,14 @@ export default function SuggestionDetailPage() {
                         <span className="transform group-open:rotate-180 transition-transform text-gray-500">▼</span>
                       </summary>
                       <div className="mt-3 space-y-4 bg-gray-50 p-4 rounded-2xl border border-gray-200">
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                           <div>
                             <p className="text-xs text-gray-500 font-bold uppercase tracking-wider mb-2">Kategori (saat edit)</p>
-                            <p className="text-sm font-bold text-slate-800">{revision.category?.split('/')[0]?.trim() || "-"}</p>
+                            <p className="text-sm font-bold text-slate-800">{getCategoryMeta(revision.category).label}</p>
+                          </div>
+                          <div>
+                            <p className="text-xs text-gray-500 font-bold uppercase tracking-wider mb-2">Area Kerja (saat edit)</p>
+                            <p className="text-sm font-bold text-slate-800">{revision.workType || "Belum Diisi"}</p>
                           </div>
                           <div>
                             <p className="text-xs text-gray-500 font-bold uppercase tracking-wider mb-2">Departemen (saat edit)</p>
@@ -489,6 +631,26 @@ export default function SuggestionDetailPage() {
                      <span className="text-lg font-bold text-amber-600">{suggestion.pointsAwarded || 0} <span className="text-sm font-normal text-amber-400">/ 100</span></span>
                    </div>
                 </div>
+
+                {(reviewerNoteText || suggestion.reviewedBy?.name || suggestion.reviewedAt) && (
+                  <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-4 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-bold text-emerald-900 uppercase tracking-wider">
+                        Catatan Reviewer
+                      </h4>
+                      {(suggestion.reviewedBy?.name || suggestion.reviewedAt) && (
+                        <span className="text-xs font-medium text-emerald-700">
+                          {suggestion.reviewedBy?.name ? `${suggestion.reviewedBy.name}` : ""}
+                          {suggestion.reviewedBy?.name && suggestion.reviewedAt ? " • " : ""}
+                          {suggestion.reviewedAt ? formatDate(suggestion.reviewedAt) : ""}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm text-emerald-950 whitespace-pre-wrap break-words leading-relaxed">
+                      {reviewerNoteText || "Tidak ada catatan tambahan."}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 
@@ -564,33 +726,63 @@ export default function SuggestionDetailPage() {
         {/* RIGHT COLUMN: SIDEBAR */}
         <div className="lg:col-span-1 space-y-6">
 
-          {/* Tinjauan Reviewer — the one bold moment on this page, only for
-              a reviewer looking at an idea that's actually awaiting them. */}
+          {/* Tinjauan Reviewer — scoped by department unless user has cross-department access */}
           {isPendingReview && canManage && (
-            <div className="bg-white rounded-3xl p-6 shadow-sm border-2 border-primary/15">
-              <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider mb-1">Tinjauan Reviewer</h3>
-              <p className="text-xs text-gray-500 mb-5 leading-relaxed">
-                Ide ini menunggu keputusan kamu. Setujui dengan mengisi rubrik penilaian, atau tolak jika tidak layak dilanjutkan.
-              </p>
-              <div className="flex flex-col gap-2">
-                <button
-                  onClick={handleOpenAssessment}
-                  disabled={!!reviewAction}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-primary text-white font-bold rounded-xl hover:bg-primary/90 transition-colors shadow-sm disabled:opacity-50"
-                >
-                  <CheckCircle className="w-5 h-5" />
-                  Setujui Ide
-                </button>
-                <button
-                  onClick={handleReject}
-                  disabled={!!reviewAction}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-red-50 text-red-700 font-bold rounded-xl border border-red-200 hover:bg-red-100 transition-colors disabled:opacity-50"
-                >
-                  <XCircle className="w-5 h-5" />
-                  {reviewAction === "reject" ? "Menolak..." : "Tolak Ide"}
-                </button>
+            canReviewThis ? (
+              <div className="bg-white rounded-3xl p-6 shadow-sm border-2 border-primary/15">
+                <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider mb-1">
+                  Tinjauan Reviewer
+                </h3>
+                <p className="text-xs text-gray-500 mb-5 leading-relaxed">
+                  Ide ini menunggu keputusan kamu. Setujui dengan mengisi rubrik penilaian, minta revisi jika perlu perbaikan, atau tolak dengan alasan jelas.
+                </p>
+                <div className="flex flex-col gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleOpenAssessment}
+                    disabled={!!reviewAction}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-primary text-white font-bold rounded-xl hover:bg-primary/90 transition-colors shadow-sm disabled:opacity-50"
+                  >
+                    <CheckCircle className="w-5 h-5" />
+                    Setujui Ide
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenDecisionModal("Revision")}
+                    disabled={!!reviewAction}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-blue-50 text-blue-700 font-bold rounded-xl border border-blue-200 hover:bg-blue-100 transition-colors disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Minta Revisi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenDecisionModal("Rejected")}
+                    disabled={!!reviewAction}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-red-50 text-red-700 font-bold rounded-xl border border-red-200 hover:bg-red-100 transition-colors disabled:opacity-50"
+                  >
+                    <XCircle className="w-5 h-5" />
+                    Tolak Ide
+                  </button>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="bg-slate-50 rounded-3xl p-5 border border-slate-200 flex items-start gap-3">
+                <Info className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
+                <div>
+                  <h3 className="text-sm font-bold text-slate-800">
+                    Di Luar Departemen Anda
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                    Usulan ini ditujukan untuk departemen{" "}
+                    <span className="font-semibold">
+                      {suggestion.department?.name || "-"}
+                    </span>{" "}
+                    dan hanya dapat dinilai oleh reviewer departemen tersebut atau reviewer lintas departemen.
+                  </p>
+                </div>
+              </div>
+            )
           )}
 
           {/* Info Pengaju */}
@@ -855,19 +1047,34 @@ export default function SuggestionDetailPage() {
                 </div>
 
                 {/* Cost Impact */}
-                {suggestion.category === "Cost Down / Efisiensi Biaya Operasional" && (
+                {isCostSuggestion && (
                   <div>
                     <h4 className="font-bold text-emerald-800 mb-2">Estimasi Penghematan (Rp)</h4>
                     <input
-                      type="number" min="0" required
+                      type="number" min="0"
                       className="w-full px-4 py-3 border border-emerald-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-bold text-slate-800 bg-emerald-50/30"
                       placeholder="Contoh: 1500000"
                       value={assessmentData.costImpact || ''}
                       onChange={(e) => setAssessmentData({...assessmentData, costImpact: parseInt(e.target.value) || 0})}
                     />
-                    <p className="text-xs text-gray-500 mt-2">Karena ini kategori Cost Down, mohon masukkan nominal penghematan jika ada.</p>
+                    <p className="text-xs text-gray-500 mt-2">Karena ini kategori Cost / Cost Down, masukkan nominal penghematan jika ada.</p>
                   </div>
                 )}
+
+                {/* Catatan Reviewer (Opsional) */}
+                <div>
+                  <label htmlFor="approve-review-note" className="block font-bold text-slate-800 mb-2">
+                    Catatan Reviewer <span className="text-xs font-normal text-gray-400">(Opsional)</span>
+                  </label>
+                  <textarea
+                    id="approve-review-note"
+                    rows={3}
+                    className="w-full px-4 py-3 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary text-sm text-slate-800 bg-gray-50 resize-none"
+                    placeholder="Tambahkan apresiasi, catatan implementasi, atau saran lanjutan..."
+                    value={approveNote}
+                    onChange={(e) => setApproveNote(e.target.value)}
+                  />
+                </div>
               </form>
             </div>
 
@@ -896,6 +1103,103 @@ export default function SuggestionDetailPage() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* REVISION / REJECT NOTE MODAL */}
+      {decisionModalMode && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm"
+          onClick={handleCloseDecisionModal}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-6 border-b border-gray-100 flex items-start justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-bold font-display text-slate-800">
+                  {decisionModalMode === "Revision" ? "Minta Revisi Usulan" : "Tolak Usulan"}
+                </h3>
+                <p className="text-sm text-gray-500 mt-1">
+                  {decisionModalMode === "Revision"
+                    ? "Jelaskan bagian yang perlu diperbaiki oleh pengaju."
+                    : "Berikan alasan penolakan yang jelas untuk pengaju."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseDecisionModal}
+                disabled={!!reviewAction}
+                aria-label="Tutup modal"
+                className="text-gray-400 hover:text-slate-600 transition-colors disabled:opacity-50"
+              >
+                <XCircle className="w-6 h-6" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitDecision} className="p-6 space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="decision-review-note"
+                  className="block text-sm font-bold text-slate-700"
+                >
+                  Catatan Reviewer <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  id="decision-review-note"
+                  rows={4}
+                  required
+                  value={decisionNote}
+                  onChange={(e) => {
+                    setDecisionNote(e.target.value);
+                    if (decisionError) setDecisionError(null);
+                  }}
+                  placeholder={
+                    decisionModalMode === "Revision"
+                      ? "Contoh: Mohon lengkapi estimasi biaya dan foto area kerja sebelum perbaikan..."
+                      : "Contoh: Ide serupa sudah diterapkan di lini lain dan tidak sesuai standar keselamatan..."
+                  }
+                  className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary resize-none"
+                />
+                {decisionError && (
+                  <p className="text-xs text-red-600 font-semibold">{decisionError}</p>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={handleCloseDecisionModal}
+                  disabled={!!reviewAction}
+                  className="px-5 py-2.5 rounded-xl font-bold text-gray-600 hover:bg-gray-100 transition-colors disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={!!reviewAction}
+                  className={`px-6 py-2.5 rounded-xl font-bold text-white transition-all shadow-sm disabled:opacity-50 flex items-center gap-2 ${
+                    decisionModalMode === "Revision"
+                      ? "bg-blue-600 hover:bg-blue-700"
+                      : "bg-red-600 hover:bg-red-700"
+                  }`}
+                >
+                  {decisionModalMode === "Revision" ? (
+                    <>
+                      <RotateCcw className="w-4 h-4" />
+                      {reviewAction === "revision" ? "Mengirim..." : "Kirim Permintaan Revisi"}
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="w-4 h-4" />
+                      {reviewAction === "reject" ? "Menolak..." : "Tolak Usulan"}
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
