@@ -108,6 +108,23 @@ export function buildSuggestionVisibilityQuery(
   };
 }
 
+export function shouldNotifyManagerForDepartment(
+  manager: { department?: any; permissions?: Partial<EffectivePermissions> },
+  suggestionDepartmentId: string
+): boolean {
+  const perms = resolveEffectivePermissions(manager.permissions);
+  if (!perms.canManageSuggestions) {
+    return false;
+  }
+  if (perms.canManageAllDepartments) {
+    return true;
+  }
+  return (
+    Boolean(suggestionDepartmentId) &&
+    extractId(manager.department) === suggestionDepartmentId
+  );
+}
+
 export function validateReviewDecisionPayload(body: {
   status?: string;
   reviewNote?: string;

@@ -43,12 +43,21 @@ export function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
   return intersection.size / union.size;
 }
 
+export interface SimilarSuggestionMatch {
+  _id: string;
+  title: string;
+  score: number;
+  author: string;
+  department: string;
+  status: string;
+}
+
 export async function findSimilarSuggestions(params: {
   title: string;
   problem: string;
   department: string;
   excludeId?: string;
-}): Promise<{ _id: string; title: string; score: number }[]> {
+}): Promise<SimilarSuggestionMatch[]> {
   await connectToDatabase();
 
   // Query suggestions from the same department from the last 6 months
@@ -66,7 +75,7 @@ export async function findSimilarSuggestions(params: {
   }
 
   const suggestions = await Suggestion.find(query)
-    .select("title problem")
+    .select("title problem author department status")
     .lean();
 
   // Calculate similarity scores
@@ -82,6 +91,9 @@ export async function findSimilarSuggestions(params: {
         _id: suggestion._id.toString(),
         title: suggestion.title,
         score,
+        author: suggestion.author?.toString() || "",
+        department: suggestion.department?.toString() || "",
+        status: suggestion.status || "",
       };
     })
     .filter((match) => match.score > 0.4)

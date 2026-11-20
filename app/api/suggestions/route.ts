@@ -10,6 +10,16 @@ import Notification from "@/models/Notification";
 import PointLog from "@/models/PointLog";
 import { saveSuggestionImage, validateSuggestionImage } from "@/lib/suggestionUploads";
 import { buildMonthlyQuotaQuery } from "@/lib/suggestionQuota";
+import {
+  ALL_VALID_CATEGORIES,
+  WORK_TYPES,
+  WorkType,
+} from "@/lib/suggestionConstants";
+import {
+  buildSuggestionVisibilityQuery,
+  getAuthorizedActor,
+  shouldNotifyManagerForDepartment,
+} from "@/lib/authz";
 
 export async function GET(req: NextRequest) {
   try {
@@ -18,18 +28,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    let query = {};
-    
-    // Role-based filtering:
-    // If the user is an Employee, they can only see their own suggestions.
-    // Managers/Admins can see all suggestions, EXCEPT other users' Drafts —
-    // Drafts are private scratch work and must not leak to anyone but their
-    // author, regardless of role.
-    if (session.user.role === "Employee") {
-      query = { author: session.user.id };
-    } else {
-      query = { $or: [{ status: { $ne: "Draft" } }, { author: session.user.id }] };
+    const actor = await getAuthorizedActor(session);
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+
+    const query = buildSuggestionVisibilityQuery(actor);
 
     const suggestions = await Suggestion.find(query)
       .populate("author", "name nik")
@@ -50,6 +54,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const actor = await getAuthorizedActor(session);
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const formData = await req.formData();
 
     const statusField = formData.get("status");
@@ -62,17 +71,31 @@ export async function POST(req: NextRequest) {
     const problem = formData.get("problem") as string;
     const solution = formData.get("solution") as string;
     const category = formData.get("category") as ISuggestion["category"];
+    const workTypeRaw = formData.get("workType");
+    const workType = typeof workTypeRaw === "string" ? workTypeRaw.trim() : "";
     const departmentId = formData.get("department") as string;
     const costEffectiveExplanation = formData.get("costEffectiveExplanation") as string;
     const costEffectiveNominal = formData.get("costEffectiveNominal") as string;
 
     if (status === "Pending") {
-      if (!title || !problem || !solution || !category || !departmentId) {
+      if (!title || !problem || !solution || !category || !departmentId || !workType) {
         return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+      }
+      if (!(ALL_VALID_CATEGORIES as readonly string[]).includes(category)) {
+        return NextResponse.json({ error: "Invalid category" }, { status: 400 });
+      }
+      if (!(WORK_TYPES as readonly string[]).includes(workType)) {
+        return NextResponse.json({ error: "Invalid workType" }, { status: 400 });
       }
     } else {
       if (!title) {
         return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+      }
+      if (category && !(ALL_VALID_CATEGORIES as readonly string[]).includes(category)) {
+        return NextResponse.json({ error: "Invalid category" }, { status: 400 });
+      }
+      if (workType && !(WORK_TYPES as readonly string[]).includes(workType)) {
+        return NextResponse.json({ error: "Invalid workType" }, { status: 400 });
       }
     }
 
@@ -126,6 +149,7 @@ export async function POST(req: NextRequest) {
         problem: problem || undefined,
         solution: solution || undefined,
         category: category || undefined,
+        workType: (workType as WorkType) || undefined,
         costEffective: {
           explanation: costEffectiveExplanation || "",
           nominal: costEffectiveNominal ? Number(costEffectiveNominal) : 0,
@@ -136,7 +160,7 @@ export async function POST(req: NextRequest) {
           additional: additionalImagePaths,
         },
         status: "Draft",
-        author: session.user.id,
+        author: actor.userId,
         department: departmentId || undefined,
         pointsAwarded: 0,
       });
@@ -153,7 +177,7 @@ export async function POST(req: NextRequest) {
     // back to createdAt only when submittedAt doesn't exist), not createdAt
     // alone — see lib/suggestionQuota.ts for why.
     const currentMonthSuggestions = await Suggestion.countDocuments(
-      buildMonthlyQuotaQuery(session.user.id, startOfMonth, endOfMonth)
+      buildMonthlyQuotaQuery(actor.userId, startOfMonth, endOfMonth)
     );
 
     if (currentMonthSuggestions >= 5) {
@@ -168,6 +192,7 @@ export async function POST(req: NextRequest) {
       problem,
       solution,
       category,
+      workType: workType as WorkType,
       costEffective: {
         explanation: costEffectiveExplanation || "",
         nominal: costEffectiveNominal ? Number(costEffectiveNominal) : 0,
@@ -179,13 +204,13 @@ export async function POST(req: NextRequest) {
       },
       status: "Pending",
       submittedAt: now,
-      author: session.user.id,
+      author: actor.userId,
       department: departmentId,
       pointsAwarded: participationPoints, // Initial points for submitting
     });
 
     // Update Gamification Points for User and Department (All-time)
-    await User.findByIdAndUpdate(session.user.id, {
+    await User.findByIdAndUpdate(actor.userId, {
       $inc: { personalPoints: participationPoints }
     });
 
@@ -195,7 +220,7 @@ export async function POST(req: NextRequest) {
 
     // Record PointLog for period-based tracking
     await PointLog.create({
-      user: session.user.id,
+      user: actor.userId,
       department: departmentId,
       suggestion: newSuggestion._id,
       points: participationPoints,
@@ -203,20 +228,34 @@ export async function POST(req: NextRequest) {
       period: period
     });
 
-    // Notify users with canManageSuggestions
+    // Notify eligible managers with canManageSuggestions (cross-dept or matching department)
+    void Role.modelName;
     const managerRoles = await Role.find({ "permissions.canManageSuggestions": true }).select("_id");
     const managerRoleIds = managerRoles.map(r => r._id);
 
     if (managerRoleIds.length > 0) {
-      const managers = await User.find({ role: { $in: managerRoleIds } }).select("_id");
+      const managers = await User.find({ role: { $in: managerRoleIds } })
+        .select("_id department role")
+        .populate("role", "permissions")
+        .lean();
 
-      const notifications = managers.map(manager => ({
-        recipient: manager._id,
-        type: "INFO",
-        title: "New Suggestion Submitted",
-        message: `${session.user.name} submitted a new suggestion in the ${category} category.`,
-        link: `/dashboard/suggestions/${newSuggestion._id}`,
-      }));
+      const notifications = managers
+        .filter((manager: any) =>
+          shouldNotifyManagerForDepartment(
+            {
+              department: manager.department,
+              permissions: manager.role?.permissions,
+            },
+            departmentId
+          )
+        )
+        .map((manager: any) => ({
+          recipient: manager._id,
+          type: "INFO",
+          title: "New Suggestion Submitted",
+          message: `${session.user.name} submitted a new suggestion in the ${category} category.`,
+          link: `/dashboard/suggestions/${newSuggestion._id}`,
+        }));
 
       if (notifications.length > 0) {
         await Notification.insertMany(notifications);

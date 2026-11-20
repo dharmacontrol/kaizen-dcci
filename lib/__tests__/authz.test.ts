@@ -6,6 +6,7 @@ import {
   canReviewSuggestion,
   buildSuggestionVisibilityQuery,
   validateReviewDecisionPayload,
+  shouldNotifyManagerForDepartment,
   type AuthorizedActor,
 } from "../authzHelpers.ts";
 
@@ -69,5 +70,71 @@ test("validateReviewDecisionPayload requires non-whitespace reviewNote for Rejec
   assert.deepEqual(
     validateReviewDecisionPayload({ status: "Approved", assessment: { notes: " Bagus sekali " } }),
     { ok: true, status: "Approved", normalizedNote: "Bagus sekali" }
+  );
+});
+
+test("shouldNotifyManagerForDepartment filters by canManageSuggestions, cross-dept permission, and department match", () => {
+  assert.equal(
+    shouldNotifyManagerForDepartment(
+      { department: "deptB", permissions: { canManageSuggestions: true, canManageAllDepartments: true } },
+      "deptA"
+    ),
+    true
+  );
+  assert.equal(
+    shouldNotifyManagerForDepartment(
+      { department: "deptB", permissions: { canManageSuggestions: true, canManageSystem: true } },
+      "deptA"
+    ),
+    true
+  );
+  assert.equal(
+    shouldNotifyManagerForDepartment(
+      { department: { toString: () => "deptA" }, permissions: { canManageSuggestions: true, canManageAllDepartments: false } },
+      "deptA"
+    ),
+    true
+  );
+  assert.equal(
+    shouldNotifyManagerForDepartment(
+      { department: "deptB", permissions: { canManageSuggestions: true, canManageAllDepartments: false } },
+      "deptA"
+    ),
+    false
+  );
+  assert.equal(
+    shouldNotifyManagerForDepartment(
+      { department: "deptA", permissions: { canManageSuggestions: false, canManageAllDepartments: true } },
+      "deptA"
+    ),
+    false
+  );
+});
+
+test("canAccessSuggestion for similar matches (canOpen check)", () => {
+  const proposer = makeActor({
+    userId: "u1",
+    departmentId: "deptA",
+    roleName: "Proposer",
+    permissions: resolveEffectivePermissions({ canViewSuggestions: true, canCreateSuggestions: true }),
+  });
+  const reviewer = makeActor({
+    userId: "r1",
+    departmentId: "deptA",
+    roleName: "Reviewer",
+    permissions: resolveEffectivePermissions({ canManageSuggestions: true, canManageAllDepartments: false }),
+  });
+
+  assert.equal(
+    canAccessSuggestion(proposer, { status: "Pending", author: "u2", department: "deptA" }),
+    false
+  );
+  assert.equal(
+    canAccessSuggestion(proposer, { status: "Pending", author: "u1", department: "deptA" }),
+    true
+  );
+  assert.equal(
+    canAccessSuggestion(reviewer, { status: "Pending", author: "u2", department: "deptA" }),
+    true
   );
 });

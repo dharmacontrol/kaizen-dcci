@@ -10,6 +10,18 @@ import Notification from "@/models/Notification";
 import PointLog from "@/models/PointLog";
 import { saveSuggestionImage, validateSuggestionImage } from "@/lib/suggestionUploads";
 import { buildMonthlyQuotaQuery } from "@/lib/suggestionQuota";
+import {
+  ALL_VALID_CATEGORIES,
+  WORK_TYPES,
+  WorkType,
+} from "@/lib/suggestionConstants";
+import {
+  canAccessSuggestion,
+  canReviewSuggestion,
+  getAuthorizedActor,
+  shouldNotifyManagerForDepartment,
+  validateReviewDecisionPayload,
+} from "@/lib/authz";
 
 // Same cap enforced client-side in components/suggestions/SuggestionWizard.tsx
 // (MAX_ADDITIONAL_IMAGES) and in the sibling POST handler's per-request check.
@@ -22,27 +34,24 @@ export async function GET(req: NextRequest, context: { params: any }) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    await connectToDatabase();
+    const actor = await getAuthorizedActor(session);
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { id } = await context.params;
     const suggestion = await Suggestion.findById(id)
       .populate("author", "name nik role")
       .populate("department", "name")
       .populate("comments.author", "name role")
+      .populate("reviewedBy", "name role")
       .populate("revisionHistory.department", "name");
 
     if (!suggestion) {
       return NextResponse.json({ error: "Suggestion not found" }, { status: 404 });
     }
 
-    // Author-only guard: Drafts are private scratch work and must not be
-    // visible to anyone but the author (not even other employees/managers
-    // via this endpoint). `author` may be a populated sub-document (has
-    // `_id`) or a raw ObjectId depending on population, so check both shapes.
-    const authorId = (suggestion.author as any)?._id
-      ? (suggestion.author as any)._id.toString()
-      : suggestion.author.toString();
-
-    if (suggestion.status === "Draft" && authorId !== session.user.id) {
+    if (!canAccessSuggestion(actor, suggestion)) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -60,22 +69,36 @@ export async function PATCH(req: NextRequest, context: { params: any }) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    // Only SectionHead or Admin should be able to approve
-    if (session.user.role === "Employee") {
+    const actor = await getAuthorizedActor(session);
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    if (!actor.permissions.canManageSuggestions) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const { status, costImpact, assessment } = await req.json();
-    if (!status || !["Approved", "Rejected", "Revision"].includes(status)) {
-      return NextResponse.json({ error: "Invalid status" }, { status: 400 });
+    const body = await req.json();
+    const validation = validateReviewDecisionPayload(body);
+    if (!validation.ok) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
     }
 
-    await connectToDatabase();
+    const { costImpact, assessment } = body;
+    const status = validation.status;
+
     const { id } = await context.params;
     const suggestion = await Suggestion.findById(id);
 
     if (!suggestion) {
       return NextResponse.json({ error: "Suggestion not found" }, { status: 404 });
+    }
+
+    if (!canReviewSuggestion(actor, suggestion)) {
+      return NextResponse.json(
+        { error: "Anda hanya dapat menilai suggestion dari departemen Anda sendiri." },
+        { status: 403 }
+      );
     }
 
     // If it's already approved, don't award points again
@@ -88,7 +111,10 @@ export async function PATCH(req: NextRequest, context: { params: any }) {
     let bonusPoints = 0;
     if (status === "Approved") {
       if (assessment) {
-        suggestion.assessment = assessment;
+        suggestion.assessment = {
+          ...assessment,
+          notes: validation.normalizedNote,
+        };
         const sqcdmpe = assessment.sqcdmpe || {};
         bonusPoints = 
           (assessment.original || 0) +
@@ -103,7 +129,24 @@ export async function PATCH(req: NextRequest, context: { params: any }) {
           (sqcdmpe.environment || 0) +
           (sqcdmpe.peopleDevelopment || 0);
       } else {
-        // Fallback just in case
+        if (validation.normalizedNote) {
+          suggestion.assessment = {
+            original: 0,
+            hoshinKanri: 0,
+            yokoten: 0,
+            sqcdmpe: {
+              safety: 0,
+              quality: 0,
+              cost: 0,
+              delivery: 0,
+              morale: 0,
+              productivity: 0,
+              environment: 0,
+              peopleDevelopment: 0,
+            },
+            notes: validation.normalizedNote,
+          };
+        }
         bonusPoints = 0;
       }
 
@@ -134,19 +177,29 @@ export async function PATCH(req: NextRequest, context: { params: any }) {
       suggestion.costImpact = Number(costImpact);
     }
 
+    suggestion.reviewNote = validation.normalizedNote;
+    suggestion.reviewedBy = actor.userId as any;
+    suggestion.reviewedAt = new Date();
+
     await suggestion.save();
 
     // Create Notification for the author
+    const noteExcerpt =
+      validation.normalizedNote.length > 140
+        ? `${validation.normalizedNote.slice(0, 137)}...`
+        : validation.normalizedNote;
+    const noteSuffix = noteExcerpt ? ` Catatan: "${noteExcerpt}"` : "";
+
     let message = "";
     let type: "INFO" | "SUCCESS" | "WARNING" | "ACTION" = "INFO";
     if (status === "Approved") {
-      message = `Your suggestion has been Approved! You earned +${bonusPoints} points.`;
+      message = `Your suggestion has been Approved! You earned +${bonusPoints} points.${noteSuffix}`;
       type = "SUCCESS";
     } else if (status === "Rejected") {
-      message = `Your suggestion has been Rejected.`;
+      message = `Your suggestion has been Rejected.${noteSuffix}`;
       type = "WARNING";
     } else if (status === "Revision") {
-      message = `Your suggestion requires Revision.`;
+      message = `Your suggestion requires Revision.${noteSuffix}`;
       type = "ACTION";
     }
 
@@ -192,6 +245,11 @@ export async function PUT(req: NextRequest, context: { params: any }) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const actor = await getAuthorizedActor(session);
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const formData = await req.formData();
 
     const statusField = formData.get("status");
@@ -204,17 +262,31 @@ export async function PUT(req: NextRequest, context: { params: any }) {
     const problem = formData.get("problem") as string;
     const solution = formData.get("solution") as string;
     const category = formData.get("category") as ISuggestion["category"];
+    const workTypeRaw = formData.get("workType");
+    const workType = typeof workTypeRaw === "string" ? workTypeRaw.trim() : "";
     const departmentId = formData.get("department") as string;
     const costEffectiveExplanation = formData.get("costEffectiveExplanation") as string;
     const costEffectiveNominal = formData.get("costEffectiveNominal") as string;
 
     if (status === "Pending") {
-      if (!title || !problem || !solution || !category || !departmentId) {
+      if (!title || !problem || !solution || !category || !departmentId || !workType) {
         return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+      }
+      if (!(ALL_VALID_CATEGORIES as readonly string[]).includes(category)) {
+        return NextResponse.json({ error: "Invalid category" }, { status: 400 });
+      }
+      if (!(WORK_TYPES as readonly string[]).includes(workType)) {
+        return NextResponse.json({ error: "Invalid workType" }, { status: 400 });
       }
     } else {
       if (!title) {
         return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+      }
+      if (category && !(ALL_VALID_CATEGORIES as readonly string[]).includes(category)) {
+        return NextResponse.json({ error: "Invalid category" }, { status: 400 });
+      }
+      if (workType && !(WORK_TYPES as readonly string[]).includes(workType)) {
+        return NextResponse.json({ error: "Invalid workType" }, { status: 400 });
       }
     }
 
@@ -248,7 +320,7 @@ export async function PUT(req: NextRequest, context: { params: any }) {
       return NextResponse.json({ error: "Suggestion not found" }, { status: 404 });
     }
 
-    if (suggestion.author.toString() !== session.user.id) {
+    if (suggestion.author.toString() !== actor.userId) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -316,6 +388,7 @@ export async function PUT(req: NextRequest, context: { params: any }) {
       suggestion.problem = problem || undefined;
       suggestion.solution = solution || undefined;
       suggestion.category = category || undefined;
+      suggestion.workType = (workType as WorkType) || undefined;
       suggestion.department = (departmentId || undefined) as any;
       suggestion.costEffective = {
         explanation: costEffectiveExplanation || "",
@@ -347,7 +420,7 @@ export async function PUT(req: NextRequest, context: { params: any }) {
       // at this point), so it is not double-counted against the cap it is
       // merely transitioning within, not adding to.
       const currentMonthSuggestions = await Suggestion.countDocuments(
-        buildMonthlyQuotaQuery(session.user.id, startOfMonth, endOfMonth)
+        buildMonthlyQuotaQuery(actor.userId, startOfMonth, endOfMonth)
       );
 
       if (currentMonthSuggestions >= 5) {
@@ -360,6 +433,7 @@ export async function PUT(req: NextRequest, context: { params: any }) {
       suggestion.problem = problem;
       suggestion.solution = solution;
       suggestion.category = category;
+      suggestion.workType = workType as WorkType;
       suggestion.department = departmentId as any;
       suggestion.costEffective = {
         explanation: costEffectiveExplanation || "",
@@ -377,7 +451,7 @@ export async function PUT(req: NextRequest, context: { params: any }) {
       await suggestion.save();
 
       // Update Gamification Points for User and Department (All-time)
-      await User.findByIdAndUpdate(session.user.id, {
+      await User.findByIdAndUpdate(actor.userId, {
         $inc: { personalPoints: participationPoints },
       });
 
@@ -387,7 +461,7 @@ export async function PUT(req: NextRequest, context: { params: any }) {
 
       // Record PointLog for period-based tracking
       await PointLog.create({
-        user: session.user.id,
+        user: actor.userId,
         department: departmentId,
         suggestion: suggestion._id,
         points: participationPoints,
@@ -395,20 +469,34 @@ export async function PUT(req: NextRequest, context: { params: any }) {
         period: period,
       });
 
-      // Notify users with canManageSuggestions
+      // Notify eligible managers with canManageSuggestions (cross-dept or matching department)
+      void Role.modelName;
       const managerRoles = await Role.find({ "permissions.canManageSuggestions": true }).select("_id");
       const managerRoleIds = managerRoles.map(r => r._id);
 
       if (managerRoleIds.length > 0) {
-        const managers = await User.find({ role: { $in: managerRoleIds } }).select("_id");
+        const managers = await User.find({ role: { $in: managerRoleIds } })
+          .select("_id department role")
+          .populate("role", "permissions")
+          .lean();
 
-        const notifications = managers.map(manager => ({
-          recipient: manager._id,
-          type: "INFO",
-          title: "New Suggestion Submitted",
-          message: `${session.user.name} submitted a new suggestion in the ${category} category.`,
-          link: `/dashboard/suggestions/${suggestion._id}`,
-        }));
+        const notifications = managers
+          .filter((manager: any) =>
+            shouldNotifyManagerForDepartment(
+              {
+                department: manager.department,
+                permissions: manager.role?.permissions,
+              },
+              departmentId
+            )
+          )
+          .map((manager: any) => ({
+            recipient: manager._id,
+            type: "INFO",
+            title: "New Suggestion Submitted",
+            message: `${session.user.name} submitted a new suggestion in the ${category} category.`,
+            link: `/dashboard/suggestions/${suggestion._id}`,
+          }));
 
         if (notifications.length > 0) {
           await Notification.insertMany(notifications);
@@ -422,12 +510,14 @@ export async function PUT(req: NextRequest, context: { params: any }) {
     // onto revisionHistory, then update fields. No quota re-check, no
     // participation points, no submittedAt change - this idea already
     // counted once toward both at its original submission.
+    const previousDepartmentId = suggestion.department?.toString() || "";
     suggestion.revisionHistory = suggestion.revisionHistory || [];
     suggestion.revisionHistory.push({
       title: suggestion.title,
       problem: suggestion.problem,
       solution: suggestion.solution,
       category: suggestion.category,
+      workType: suggestion.workType,
       department: suggestion.department,
       costEffective: suggestion.costEffective,
       images: suggestion.images,
@@ -438,6 +528,7 @@ export async function PUT(req: NextRequest, context: { params: any }) {
     suggestion.problem = problem;
     suggestion.solution = solution;
     suggestion.category = category;
+    suggestion.workType = workType as WorkType;
     suggestion.department = departmentId as any;
     suggestion.costEffective = {
       explanation: costEffectiveExplanation || "",
@@ -452,6 +543,14 @@ export async function PUT(req: NextRequest, context: { params: any }) {
     // submittedAt intentionally left untouched.
 
     await suggestion.save();
+
+    if (previousDepartmentId !== departmentId) {
+      await PointLog.updateMany(
+        { suggestion: suggestion._id, type: "Submission" },
+        { $set: { department: departmentId } }
+      );
+    }
+
     return NextResponse.json(suggestion);
   } catch (error: any) {
     console.error("PUT suggestion error:", error);
