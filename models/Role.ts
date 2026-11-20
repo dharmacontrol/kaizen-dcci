@@ -10,7 +10,7 @@ export interface IRole extends Document {
     canCreateSuggestions: boolean;
     canManageSuggestions: boolean;
     canDeleteSuggestions: boolean;
-    canManageAllDepartments: boolean;
+    canManageAllDepartments?: boolean;
     canManageSystem: boolean;
     canManageNews: boolean;
     canViewTerms: boolean;
@@ -40,7 +40,7 @@ const RoleSchema = new Schema<IRole>(
       canCreateSuggestions: { type: Boolean, default: false },
       canManageSuggestions: { type: Boolean, default: false },
       canDeleteSuggestions: { type: Boolean, default: false },
-      canManageAllDepartments: { type: Boolean, default: false },
+      canManageAllDepartments: { type: Boolean },
       canManageSystem: { type: Boolean, default: false },
       canManageNews: { type: Boolean, default: false },
       canViewTerms: { type: Boolean, default: true },
