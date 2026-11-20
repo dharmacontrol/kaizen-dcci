@@ -29,6 +29,9 @@ export async function GET() {
         canCreateSuggestions: true,
         canManageSuggestions: true,
         canDeleteSuggestions: true,
+        canManageAllDepartments: true,
+        canManageSystem: true,
+        canManageNews: true,
       }
     });
 
@@ -42,6 +45,7 @@ export async function GET() {
         canCreateSuggestions: true,
         canManageSuggestions: true,
         canDeleteSuggestions: false,
+        canManageAllDepartments: false,
       }
     });
 
@@ -55,6 +59,7 @@ export async function GET() {
         canCreateSuggestions: true,
         canManageSuggestions: false,
         canDeleteSuggestions: false,
+        canManageAllDepartments: false,
       }
     });
 

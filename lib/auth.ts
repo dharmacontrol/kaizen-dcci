@@ -63,6 +63,9 @@ export const authOptions: NextAuthOptions = {
             canCreateSuggestions: role?.permissions?.canCreateSuggestions ?? true,
             canManageSuggestions: role?.permissions?.canManageSuggestions ?? false,
             canDeleteSuggestions: role?.permissions?.canDeleteSuggestions ?? false,
+            canManageAllDepartments:
+              role?.permissions?.canManageAllDepartments ??
+              Boolean(role?.permissions?.canManageSystem),
             canManageSystem: role?.permissions?.canManageSystem ?? false,
             canManageNews: role?.permissions?.canManageNews ?? false,
             canViewTerms: role?.permissions?.canViewTerms ?? true

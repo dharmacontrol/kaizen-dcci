@@ -1,4 +1,10 @@
 import mongoose, { Document, Model, Schema } from "mongoose";
+import {
+  ALL_VALID_CATEGORIES,
+  SuggestionCategory,
+  WORK_TYPES,
+  WorkType,
+} from "@/lib/suggestionConstants";
 
 export interface ISuggestion extends Document {
   createdAt: Date;
@@ -6,7 +12,8 @@ export interface ISuggestion extends Document {
   title: string;
   problem?: string;
   solution?: string;
-  category?: "Safety / 5S / Lingkungan" | "Quality / Product Improvement" | "Cost Down / Efisiensi Biaya Operasional";
+  category?: SuggestionCategory;
+  workType?: WorkType;
   images: {
     before?: string;
     after?: string;
@@ -41,12 +48,17 @@ export interface ISuggestion extends Document {
       environment: number;
       peopleDevelopment: number;
     };
+    notes?: string;
   };
+  reviewNote?: string;
+  reviewedBy?: mongoose.Types.ObjectId;
+  reviewedAt?: Date;
   revisionHistory?: {
     title?: string;
     problem?: string;
     solution?: string;
-    category?: "Safety / 5S / Lingkungan" | "Quality / Product Improvement" | "Cost Down / Efisiensi Biaya Operasional";
+    category?: SuggestionCategory;
+    workType?: WorkType;
     department?: mongoose.Types.ObjectId;
     costEffective?: {
       explanation?: string;
@@ -76,7 +88,11 @@ const SuggestionSchema = new Schema<ISuggestion>(
     },
     category: {
       type: String,
-      enum: ["Safety / 5S / Lingkungan", "Quality / Product Improvement", "Cost Down / Efisiensi Biaya Operasional"],
+      enum: [...ALL_VALID_CATEGORIES],
+    },
+    workType: {
+      type: String,
+      enum: [...WORK_TYPES],
     },
     images: {
       before: { type: String },
@@ -133,6 +149,18 @@ const SuggestionSchema = new Schema<ISuggestion>(
         environment: { type: Number, default: 0, min: 0, max: 5 },
         peopleDevelopment: { type: Number, default: 0, min: 0, max: 5 },
       },
+      notes: { type: String, trim: true },
+    },
+    reviewNote: {
+      type: String,
+      trim: true,
+    },
+    reviewedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+    },
+    reviewedAt: {
+      type: Date,
     },
     revisionHistory: [
       {
@@ -141,7 +169,11 @@ const SuggestionSchema = new Schema<ISuggestion>(
         solution: { type: String },
         category: {
           type: String,
-          enum: ["Safety / 5S / Lingkungan", "Quality / Product Improvement", "Cost Down / Efisiensi Biaya Operasional"],
+          enum: [...ALL_VALID_CATEGORIES],
+        },
+        workType: {
+          type: String,
+          enum: [...WORK_TYPES],
         },
         department: { type: Schema.Types.ObjectId, ref: "Department" },
         costEffective: {
