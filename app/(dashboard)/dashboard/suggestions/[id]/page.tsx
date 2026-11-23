@@ -284,14 +284,17 @@ export default function SuggestionDetailPage() {
     return name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
   };
 
-  const canManage = Boolean(session?.user?.permissions?.canManageSuggestions);
+  const canManage =
+    suggestion.viewerCanManage ??
+    Boolean(session?.user?.permissions?.canManageSuggestions);
   const canManageAll =
     session?.user?.permissions?.canManageAllDepartments ??
     Boolean(session?.user?.permissions?.canManageSystem);
   const isSameDept =
     Boolean(session?.user?.department) &&
     extractId(suggestion.department) === session?.user?.department;
-  const canReviewThis = canManage && (canManageAll || isSameDept);
+  const canReviewThis =
+    suggestion.canReview ?? (canManage && (canManageAll || isSameDept));
   const isAuthor =
     Boolean(session?.user?.id) &&
     extractId(suggestion.author) === session?.user?.id;

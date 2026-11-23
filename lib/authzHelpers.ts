@@ -88,6 +88,40 @@ export function canReviewSuggestion(
   );
 }
 
+export function validateReviewStatusTransition(
+  actor: AuthorizedActor,
+  suggestion: { status?: string; author?: any; department?: any }
+): { ok: true } | { ok: false; status: 400 | 403; error: string } {
+  if (suggestion.status === "Draft") {
+    if (!canAccessSuggestion(actor, suggestion)) {
+      return { ok: false, status: 403, error: "Forbidden" };
+    }
+    return {
+      ok: false,
+      status: 400,
+      error: "Draft tidak dapat dinilai sebelum diajukan.",
+    };
+  }
+
+  if (!canReviewSuggestion(actor, suggestion)) {
+    return {
+      ok: false,
+      status: 403,
+      error: "Anda hanya dapat menilai suggestion dari departemen Anda sendiri.",
+    };
+  }
+
+  if (suggestion.status !== "Pending") {
+    return {
+      ok: false,
+      status: 400,
+      error: "Suggestion sudah diproses atau belum siap dinilai (status bukan Pending).",
+    };
+  }
+
+  return { ok: true };
+}
+
 export function buildSuggestionVisibilityQuery(
   actor: AuthorizedActor
 ): Record<string, any> {

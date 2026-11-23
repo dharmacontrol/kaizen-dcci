@@ -305,7 +305,11 @@ export default function ProposerDashboard({
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <Link
-                      href={`/dashboard/suggestions/${item._id}/edit`}
+                      href={
+                        item.status === "Draft"
+                          ? `/dashboard/suggestions/create?draftId=${item._id}`
+                          : `/dashboard/suggestions/${item._id}/edit`
+                      }
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary/90 transition-colors"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
@@ -363,7 +367,11 @@ export default function ProposerDashboard({
                 return (
                   <Link
                     key={item._id}
-                    href={`/dashboard/suggestions/${item._id}`}
+                    href={
+                      item.status === "Draft"
+                        ? `/dashboard/suggestions/create?draftId=${item._id}`
+                        : `/dashboard/suggestions/${item._id}`
+                    }
                     className="block p-4 rounded-xl border border-gray-100 hover:border-blue-200 hover:shadow-sm transition-all"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">

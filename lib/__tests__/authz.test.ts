@@ -6,6 +6,7 @@ import {
   canReviewSuggestion,
   buildSuggestionVisibilityQuery,
   validateReviewDecisionPayload,
+  validateReviewStatusTransition,
   shouldNotifyManagerForDepartment,
   type AuthorizedActor,
 } from "../authzHelpers.ts";
@@ -136,5 +137,68 @@ test("canAccessSuggestion for similar matches (canOpen check)", () => {
   assert.equal(
     canAccessSuggestion(reviewer, { status: "Pending", author: "u2", department: "deptA" }),
     true
+  );
+});
+
+test("validateReviewStatusTransition guards Draft and non-Pending statuses", () => {
+  const reviewer = makeActor({ userId: "r1", departmentId: "deptA" });
+  const admin = makeActor({
+    userId: "admin1",
+    departmentId: "deptB",
+    roleName: "Admin SS",
+    permissions: resolveEffectivePermissions({
+      canManageSuggestions: true,
+      canManageAllDepartments: true,
+    }),
+  });
+
+  // Non-author reviewer/admin cannot review another user's private Draft -> 403
+  assert.deepEqual(
+    validateReviewStatusTransition(reviewer, { status: "Draft", author: "u2", department: "deptA" }),
+    { ok: false, status: 403, error: "Forbidden" }
+  );
+  assert.deepEqual(
+    validateReviewStatusTransition(admin, { status: "Draft", author: "u2", department: "deptA" }),
+    { ok: false, status: 403, error: "Forbidden" }
+  );
+
+  // Author who is also a reviewer cannot review their own unsubmitted Draft -> 400
+  assert.deepEqual(
+    validateReviewStatusTransition(reviewer, { status: "Draft", author: "r1", department: "deptA" }),
+    { ok: false, status: 400, error: "Draft tidak dapat dinilai sebelum diajukan." }
+  );
+
+  // Reviewer from another department cannot review Pending -> 403
+  assert.equal(
+    validateReviewStatusTransition(reviewer, { status: "Pending", author: "u2", department: "deptB" }).ok,
+    false
+  );
+  const wrongDept = validateReviewStatusTransition(reviewer, {
+    status: "Pending",
+    author: "u2",
+    department: "deptB",
+  });
+  assert.equal(wrongDept.ok ? 200 : wrongDept.status, 403);
+
+  // Already processed or awaiting author resubmission -> 400
+  for (const status of ["Approved", "Rejected", "Revision"]) {
+    assert.deepEqual(
+      validateReviewStatusTransition(admin, { status, author: "u2", department: "deptA" }),
+      {
+        ok: false,
+        status: 400,
+        error: "Suggestion sudah diproses atau belum siap dinilai (status bukan Pending).",
+      }
+    );
+  }
+
+  // Pending suggestion with eligible reviewer -> ok
+  assert.deepEqual(
+    validateReviewStatusTransition(reviewer, { status: "Pending", author: "u2", department: "deptA" }),
+    { ok: true }
+  );
+  assert.deepEqual(
+    validateReviewStatusTransition(admin, { status: "Pending", author: "u2", department: "deptA" }),
+    { ok: true }
   );
 });

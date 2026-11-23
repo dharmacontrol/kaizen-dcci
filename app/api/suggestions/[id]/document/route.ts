@@ -13,6 +13,7 @@ import {
 } from "@/lib/documentMapping";
 import connectToDatabase from "@/lib/mongodb";
 import Suggestion from "@/models/Suggestion";
+import Department from "@/models/Department";
 
 export async function GET(
   req: NextRequest,
@@ -30,6 +31,7 @@ export async function GET(
     }
 
     await connectToDatabase();
+    void Department.modelName;
     const { id } = await params;
 
     const suggestion = await Suggestion.findById(id)

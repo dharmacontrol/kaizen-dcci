@@ -21,6 +21,7 @@ import {
   getAuthorizedActor,
   shouldNotifyManagerForDepartment,
   validateReviewDecisionPayload,
+  validateReviewStatusTransition,
 } from "@/lib/authz";
 
 // Same cap enforced client-side in components/suggestions/SuggestionWizard.tsx
@@ -40,6 +41,7 @@ export async function GET(req: NextRequest, context: { params: any }) {
     }
 
     const { id } = await context.params;
+    void Department.modelName;
     const suggestion = await Suggestion.findById(id)
       .populate("author", "name nik role")
       .populate("department", "name")
@@ -55,7 +57,14 @@ export async function GET(req: NextRequest, context: { params: any }) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    return NextResponse.json(suggestion);
+    const canReview =
+      suggestion.status === "Pending" && canReviewSuggestion(actor, suggestion);
+
+    return NextResponse.json({
+      ...suggestion.toObject(),
+      canReview,
+      viewerCanManage: actor.permissions.canManageSuggestions,
+    });
   } catch (error: any) {
     console.error("GET suggestion details error:", error);
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
@@ -94,16 +103,12 @@ export async function PATCH(req: NextRequest, context: { params: any }) {
       return NextResponse.json({ error: "Suggestion not found" }, { status: 404 });
     }
 
-    if (!canReviewSuggestion(actor, suggestion)) {
+    const reviewCheck = validateReviewStatusTransition(actor, suggestion);
+    if (!reviewCheck.ok) {
       return NextResponse.json(
-        { error: "Anda hanya dapat menilai suggestion dari departemen Anda sendiri." },
-        { status: 403 }
+        { error: reviewCheck.error },
+        { status: reviewCheck.status }
       );
-    }
-
-    // If it's already approved, don't award points again
-    if (suggestion.status === "Approved") {
-      return NextResponse.json({ error: "Suggestion is already approved" }, { status: 400 });
     }
 
     suggestion.status = status;

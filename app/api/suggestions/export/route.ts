@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import connectToDatabase from "@/lib/mongodb";
 import Suggestion from "@/models/Suggestion";
+import Department from "@/models/Department";
 import { buildSuggestionVisibilityQuery, getAuthorizedActor } from "@/lib/authz";
 
 function escapeCsvCell(value: unknown): string {
@@ -26,6 +27,7 @@ export async function GET(req: NextRequest) {
     }
 
     await connectToDatabase();
+    void Department.modelName;
 
     const suggestions = await Suggestion.find(buildSuggestionVisibilityQuery(actor))
       .populate("author", "name nik")
@@ -46,11 +48,11 @@ export async function GET(req: NextRequest) {
       const dept = escapeCsvCell(item.department?.name || "Unknown");
       const category = escapeCsvCell(item.category || "");
       const workType = escapeCsvCell(item.workType || "-");
-      const title = `"${(item.title || "").replace(/"/g, '""')}"`;
+      const title = escapeCsvCell(item.title || "");
       const status = escapeCsvCell(item.status);
       const points = item.pointsAwarded || 0;
       const target = item.targetDate ? new Date(item.targetDate).toLocaleDateString("id-ID") : "N/A";
-      const reviewNote = `"${(item.reviewNote || "").replace(/"/g, '""')}"`;
+      const reviewNote = escapeCsvCell(item.reviewNote || "");
 
       csvData += `${id},${date},${author},${nik},${dept},${category},${workType},${title},${status},${points},${target},${reviewNote}\n`;
     });
