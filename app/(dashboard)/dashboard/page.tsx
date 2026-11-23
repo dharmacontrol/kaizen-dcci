@@ -30,7 +30,7 @@ function DashboardSkeleton() {
 }
 
 export default function DashboardPage() {
-  const { data: session } = useSession();
+  const { data: session, status } = useSession();
   const [stats, setStats] = useState<DashboardStatsResponse | null>(null);
   const [analytics, setAnalytics] = useState<DashboardAnalyticsResponse | null>(
     null
@@ -44,13 +44,21 @@ export default function DashboardPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (status === "loading") return;
+    if (status === "unauthenticated") {
+      setIsStatsLoading(false);
+      return;
+    }
+
     let active = true;
 
     Promise.all([
-      fetch("/api/dashboard/stats", { cache: "no-store" }).then(async (res) => {
-        if (!res.ok) throw new Error(`Stats failed (${res.status})`);
-        return res.json() as Promise<DashboardStatsResponse>;
-      }),
+      fetch("/api/dashboard/stats", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) return null;
+          return res.json() as Promise<DashboardStatsResponse>;
+        })
+        .catch(() => null),
       fetch("/api/analytics", { cache: "no-store" })
         .then(async (res) =>
           res.ok ? ((await res.json()) as DashboardAnalyticsResponse) : null
@@ -59,6 +67,11 @@ export default function DashboardPage() {
     ])
       .then(([statsData, analyticsData]) => {
         if (!active) return;
+        if (!statsData) {
+          setLoadError("Gagal memuat data dashboard. Silakan muat ulang halaman.");
+          setIsStatsLoading(false);
+          return;
+        }
         setStats(statsData);
         setAnalytics(analyticsData);
         setIsStatsLoading(false);
@@ -71,7 +84,7 @@ export default function DashboardPage() {
       });
 
     fetch("/api/announcements", { cache: "no-store" })
-      .then((res) => res.json())
+      .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         if (!active) return;
         if (Array.isArray(data)) {
@@ -81,7 +94,7 @@ export default function DashboardPage() {
       .catch((err) => console.error(err));
 
     fetch("/api/news", { cache: "no-store" })
-      .then((res) => res.json())
+      .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         if (!active) return;
         if (Array.isArray(data)) {
@@ -97,9 +110,9 @@ export default function DashboardPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [status]);
 
-  if (isStatsLoading) {
+  if (status === "loading" || isStatsLoading) {
     return <DashboardSkeleton />;
   }
 
