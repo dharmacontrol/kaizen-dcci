@@ -13,6 +13,7 @@ declare module "next-auth" {
         canCreateSuggestions: boolean;
         canManageSuggestions: boolean;
         canDeleteSuggestions: boolean;
+        canManageAllDepartments: boolean;
         canManageSystem: boolean;
         canManageNews: boolean;
         canViewTerms: boolean;

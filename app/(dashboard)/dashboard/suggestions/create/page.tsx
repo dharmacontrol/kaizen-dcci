@@ -24,6 +24,7 @@ function buildSuggestionFormData(
 ): FormData {
   const formData = new FormData();
   formData.append("title", data.title);
+  formData.append("workType", data.workType);
   formData.append("category", data.category);
   formData.append("department", data.department);
   formData.append("problem", data.problem);
@@ -142,6 +143,7 @@ function CreateSuggestionWizardPage() {
         setDraftId(data._id);
         setInitialData({
           title: data.title ?? "",
+          workType: data.workType ?? "",
           category: data.category ?? "",
           department: departmentId,
           problem: data.problem ?? "",
@@ -231,7 +233,7 @@ function CreateSuggestionWizardPage() {
     initialData ?? (sessionDepartment ? { department: sessionDepartment } : undefined);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 pb-12">
+    <div className="max-w-6xl mx-auto space-y-6 pb-12">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
@@ -280,7 +282,7 @@ export default function CreateSuggestionPage() {
   return (
     <Suspense
       fallback={
-        <div className="max-w-4xl mx-auto space-y-6 pb-12">
+        <div className="max-w-6xl mx-auto space-y-6 pb-12">
           <div className="bg-white rounded-3xl shadow-sm border border-gray-100 p-8 text-center text-sm text-gray-500">
             Memuat...
           </div>

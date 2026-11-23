@@ -21,6 +21,7 @@ type Department = { _id: string; name: string };
 function buildResubmitFormData(data: SuggestionFormData): FormData {
   const formData = new FormData();
   formData.append("title", data.title);
+  formData.append("workType", data.workType);
   formData.append("category", data.category);
   formData.append("department", data.department);
   formData.append("problem", data.problem);
@@ -63,6 +64,7 @@ type FetchedSuggestion = {
   author: { _id: string } | string;
   department?: { _id: string } | string | null;
   title?: string;
+  workType?: string;
   category?: string;
   problem?: string;
   solution?: string;
@@ -162,6 +164,7 @@ export default function EditRevisionSuggestionPage() {
     doc && authorized
       ? {
           title: doc.title ?? "",
+          workType: doc.workType ?? "",
           category: doc.category ?? "",
           department: idOf(doc.department),
           problem: doc.problem ?? "",
@@ -205,7 +208,7 @@ export default function EditRevisionSuggestionPage() {
   );
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 pb-12">
+    <div className="max-w-6xl mx-auto space-y-6 pb-12">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">

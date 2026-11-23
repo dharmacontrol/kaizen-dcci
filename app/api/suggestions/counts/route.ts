@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import connectToDatabase from "@/lib/mongodb";
 import Suggestion from "@/models/Suggestion";
+import { getAuthorizedActor } from "@/lib/authz";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -10,12 +11,25 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  if (!session.user.permissions?.canManageSuggestions) {
+  const actor = await getAuthorizedActor(session);
+  if (!actor) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  if (!actor.permissions.canManageSuggestions) {
+    return NextResponse.json({ pendingApprovals: 0 });
+  }
+
+  if (!actor.permissions.canManageAllDepartments && !actor.departmentId) {
     return NextResponse.json({ pendingApprovals: 0 });
   }
 
   await connectToDatabase();
-  const pendingApprovals = await Suggestion.countDocuments({ status: "Pending" });
+  const countQuery = actor.permissions.canManageAllDepartments
+    ? { status: "Pending" as const }
+    : { status: "Pending" as const, department: actor.departmentId };
+
+  const pendingApprovals = await Suggestion.countDocuments(countQuery);
 
   return NextResponse.json({ pendingApprovals });
 }

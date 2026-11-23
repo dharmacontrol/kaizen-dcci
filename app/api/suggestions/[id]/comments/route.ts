@@ -5,6 +5,7 @@ import connectToDatabase from "@/lib/mongodb";
 import Suggestion from "@/models/Suggestion";
 import User from "@/models/User";
 import Notification from "@/models/Notification";
+import { canAccessSuggestion, getAuthorizedActor } from "@/lib/authz";
 
 export async function POST(req: NextRequest, context: { params: any }) {
   try {
@@ -13,12 +14,16 @@ export async function POST(req: NextRequest, context: { params: any }) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    const actor = await getAuthorizedActor(session);
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const { text } = await req.json();
     if (!text || text.trim() === "") {
       return NextResponse.json({ error: "Comment text is required" }, { status: 400 });
     }
 
-    await connectToDatabase();
     const { id } = await context.params;
     
     const suggestion = await Suggestion.findById(id);
@@ -26,10 +31,14 @@ export async function POST(req: NextRequest, context: { params: any }) {
       return NextResponse.json({ error: "Suggestion not found" }, { status: 404 });
     }
 
+    if (!canAccessSuggestion(actor, suggestion)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
+
     // Add the comment
     const newComment = {
       text,
-      author: session.user.id,
+      author: actor.userId,
       createdAt: new Date()
     };
     
@@ -37,7 +46,7 @@ export async function POST(req: NextRequest, context: { params: any }) {
     await suggestion.save();
 
     // Create Notification if the commenter is not the author
-    if (suggestion.author.toString() !== session.user.id) {
+    if (suggestion.author.toString() !== actor.userId) {
       await Notification.create({
         recipient: suggestion.author,
         type: "INFO",

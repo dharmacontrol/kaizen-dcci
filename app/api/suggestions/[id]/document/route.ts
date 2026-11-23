@@ -1,16 +1,37 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getServerSession } from "next-auth";
 import path from "path";
 import fs from "fs";
 import ExcelJS from "exceljs";
+import { authOptions } from "@/lib/auth";
+import { canAccessSuggestion, getAuthorizedActor } from "@/lib/authz";
+import {
+  EXCEL_REVIEWER_COMMENT_CELL,
+  EXCEL_WORK_TYPE_CELL,
+  resolveExcelCategoryMark,
+  resolveReviewerCommentText,
+} from "@/lib/documentMapping";
 import connectToDatabase from "@/lib/mongodb";
 import Suggestion from "@/models/Suggestion";
+import Department from "@/models/Department";
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const session = await getServerSession(authOptions);
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const actor = await getAuthorizedActor(session);
+    if (!actor) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     await connectToDatabase();
+    void Department.modelName;
     const { id } = await params;
 
     const suggestion = await Suggestion.findById(id)
@@ -19,6 +40,10 @@ export async function GET(
 
     if (!suggestion) {
       return NextResponse.json({ error: "Suggestion not found" }, { status: 404 });
+    }
+
+    if (!canAccessSuggestion(actor, suggestion)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     if (suggestion.status !== "Approved") {
@@ -58,15 +83,12 @@ export async function GET(
     setCell("D12", author?.npk || "-");
     setCell("K11", dept?.name || "-");
     setCell("K12", dept?.section || "-");
+    setCell(EXCEL_WORK_TYPE_CELL, suggestion.workType || "-");
 
     // -- Kriteria SS (category) - mark with ✓ --
-    const category = suggestion.category;
-    if (category === "Safety / 5S / Lingkungan") {
-      setCell("E7", "✓ SAFETY");
-    } else if (category === "Quality / Product Improvement") {
-      setCell("G7", "✓ QUALITY");
-    } else if (category === "Cost Down / Efisiensi Biaya Operasional") {
-      setCell("I7", "✓ COST");
+    const categoryMark = resolveExcelCategoryMark(suggestion.category);
+    if (categoryMark) {
+      setCell(categoryMark.cell, categoryMark.markText);
     }
 
     // -- Periode SS (month of creation) --
@@ -148,6 +170,15 @@ export async function GET(
       const totalPoint = subtotalKolom1 + subtotalSQCDMPE;
       setCell("Q48", totalPoint);
     }
+
+    // -- Komentar Penilai (reviewNote -> assessment.notes -> "-") --
+    setCell(EXCEL_REVIEWER_COMMENT_CELL, resolveReviewerCommentText(suggestion));
+    const reviewerCommentCell = sheet.getCell(EXCEL_REVIEWER_COMMENT_CELL);
+    reviewerCommentCell.alignment = {
+      wrapText: true,
+      vertical: "top",
+      horizontal: "left",
+    };
 
     // -- Nama Pembuat (footer signature area) --
     setCell("M53", author?.name || "-");

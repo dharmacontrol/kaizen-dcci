@@ -9,6 +9,7 @@ interface RolePermissions {
   canCreateSuggestions: boolean;
   canManageSuggestions: boolean;
   canDeleteSuggestions: boolean;
+  canManageAllDepartments: boolean;
   canManageSystem: boolean;
   canManageNews: boolean;
   canViewTerms: boolean;
@@ -66,7 +67,14 @@ export default function RolesPermissionsPage() {
 
   const handleEditClick = (role: Role, e: React.MouseEvent) => {
     e.stopPropagation();
-    setEditingRole(JSON.parse(JSON.stringify(role))); // Deep copy
+    const cloned: Role = JSON.parse(JSON.stringify(role)); // Deep copy
+    cloned.permissions = {
+      ...cloned.permissions,
+      canManageAllDepartments:
+        role.permissions?.canManageAllDepartments ??
+        Boolean(role.permissions?.canManageSystem),
+    };
+    setEditingRole(cloned);
     setIsAdding(false);
   };
 
@@ -82,6 +90,7 @@ export default function RolesPermissionsPage() {
         canCreateSuggestions: false,
         canManageSuggestions: false,
         canDeleteSuggestions: false,
+        canManageAllDepartments: false,
         canManageSystem: false,
         canManageNews: false,
         canViewTerms: true,
@@ -349,6 +358,24 @@ export default function RolesPermissionsPage() {
                       <span className={`text-sm font-medium ${currentRoleData.permissions.canDeleteSuggestions ? 'text-slate-700' : 'text-gray-500 line-through decoration-gray-300'}`}>Menghapus / Void Ide</span>
                     </div>
 
+                    {(() => {
+                      const canManageAllDepts =
+                        currentRoleData.permissions.canManageAllDepartments ??
+                        Boolean(currentRoleData.permissions.canManageSystem);
+                      return (
+                        <div className="flex items-center gap-3 bg-gray-50 p-3 rounded-lg border border-gray-100 opacity-70">
+                          <div className="w-5 h-5 rounded-full bg-white flex items-center justify-center shadow-sm">
+                            {canManageAllDepts ? (
+                              <CheckSquare className="w-3 h-3 text-primary" />
+                            ) : (
+                              <XCircle className="w-3 h-3 text-gray-300" />
+                            )}
+                          </div>
+                          <span className={`text-sm font-medium ${canManageAllDepts ? 'text-slate-700' : 'text-gray-500 line-through decoration-gray-300'}`}>Kelola / Nilai Semua Departemen</span>
+                        </div>
+                      );
+                    })()}
+
                     <div className="flex items-center gap-3 bg-gray-50 p-3 rounded-lg border border-gray-100 opacity-70">
                       <div className="w-5 h-5 rounded-full bg-white flex items-center justify-center shadow-sm">
                         {currentRoleData.permissions.canManageSystem ? (
@@ -565,6 +592,20 @@ export default function RolesPermissionsPage() {
                         <div>
                           <div className="text-sm font-bold text-slate-800">Menghapus / Void Ide</div>
                           <div className="text-xs text-gray-500 mt-1">Izinkan aksi 'delete' pada master data Suggestion.</div>
+                        </div>
+                      </label>
+
+                      <label onClick={() => togglePermission('canManageAllDepartments')} className="flex items-start gap-3 p-4 rounded-xl border border-gray-100 hover:border-primary/30 hover:bg-blue-50/30 cursor-pointer transition-all md:col-span-2">
+                        <div className="mt-0.5">
+                          {editingRole.permissions.canManageAllDepartments ? (
+                            <CheckSquare className="w-5 h-5 text-primary" />
+                          ) : (
+                            <Square className="w-5 h-5 text-gray-300" />
+                          )}
+                        </div>
+                        <div>
+                          <div className="text-sm font-bold text-slate-800">Kelola / Nilai Semua Departemen</div>
+                          <div className="text-xs text-gray-500 mt-1">Izinkan melihat dan menilai suggestion lintas seluruh departemen. Jika nonaktif, akses review hanya terbatas pada departemen sendiri.</div>
                         </div>
                       </label>
                       

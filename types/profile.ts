@@ -7,6 +7,7 @@ interface permissions {
     canCreateSuggestions: boolean;
     canManageSuggestions: boolean;
     canDeleteSuggestions: boolean;
+    canManageAllDepartments: boolean;
     canManageNews: boolean;
 }
 
