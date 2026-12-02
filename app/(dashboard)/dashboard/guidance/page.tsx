@@ -110,7 +110,7 @@ export default function GuidancePage() {
             Sistem Penilaian Baru (Maks 100 Poin)
           </h2>
           <p className="text-slate-400 max-w-3xl mx-auto text-lg">
-            Setiap ide yang disetujui tidak lagi menggunakan poin kaku. Atasan akan menilai secara adil menggunakan rubrik <b>Kolom Penilaian</b> yang terdiri dari kualitas proposal dan dampak SQCDME.
+            Setiap ide yang disetujui tidak lagi menggunakan poin kaku. Atasan akan menilai secara adil menggunakan rubrik <b>Kolom Penilaian</b> yang terdiri dari kriteria penilaian dan dampak SQCDMPE+P.
           </p>
         </div>
 
@@ -126,11 +126,11 @@ export default function GuidancePage() {
                 Max 60 Pts
               </div>
             </div>
-            <h3 className="text-xl font-bold text-white mb-3 group-hover:text-blue-400 transition-colors">Kualitas Proposal</h3>
+            <h3 className="text-xl font-bold text-white mb-3 group-hover:text-blue-400 transition-colors">A. Kriteria Penilaian</h3>
             <ul className="text-slate-300 leading-relaxed text-sm space-y-2 list-disc list-inside">
-              <li><b>Level Proposal:</b> Tingkat kemandirian dalam pembuatan tema (Max 20)</li>
-              <li><b>Keaslian Tema:</b> Kreativitas dan keunikan ide perbaikan (Max 20)</li>
-              <li><b>Pengembangan Ide:</b> Potensi penerapan horizontal di area lain (Max 20)</li>
+              <li><b>Original (Maks 25):</b> 25 Ide baru &amp; inovatif, 20 Modifikasi improvement yang sudah ada, 15 Arahan dari pimpinan.</li>
+              <li><b>Hoshin Kanri (Maks 20):</b> 20 Selaras dengan OYP/SI/AP, 15 Selaras dengan KPI department, 5 Tidak selaras dengan target perusahaan.</li>
+              <li><b>Yokoten (Maks 15):</b> 15 Dapat digunakan oleh department atau subco lain, 10 Dapat digunakan di proses lain, 5 Hanya digunakan di proses sendiri.</li>
             </ul>
           </div>
 
@@ -144,17 +144,19 @@ export default function GuidancePage() {
                 Max 40 Pts
               </div>
             </div>
-            <h3 className="text-xl font-bold text-white mb-3 group-hover:text-emerald-400 transition-colors">Dampak SQCDME</h3>
+            <h3 className="text-xl font-bold text-white mb-3 group-hover:text-emerald-400 transition-colors">B. Dampak SQCDMPE + P</h3>
             <p className="text-slate-300 leading-relaxed text-sm mb-3">
-              Kombinasi total poin dari dampak perbaikan terhadap operasional, yang dibagi ke dalam 6 variabel utama:
+              Kombinasi total poin dari dampak perbaikan terhadap operasional (skala 1–5 per variabel, maksimal 40 poin):
             </p>
             <div className="grid grid-cols-2 gap-2 text-sm text-emerald-100 font-medium">
               <div className="bg-slate-800/50 p-2 rounded text-center border border-slate-600">S - Safety</div>
-              <div className="bg-slate-800/50 p-2 rounded text-center border border-slate-600">D - Delivery</div>
               <div className="bg-slate-800/50 p-2 rounded text-center border border-slate-600">Q - Quality</div>
-              <div className="bg-slate-800/50 p-2 rounded text-center border border-slate-600">M - Moral</div>
               <div className="bg-slate-800/50 p-2 rounded text-center border border-slate-600">C - Cost</div>
+              <div className="bg-slate-800/50 p-2 rounded text-center border border-slate-600">D - Delivery</div>
+              <div className="bg-slate-800/50 p-2 rounded text-center border border-slate-600">M - Morale</div>
+              <div className="bg-slate-800/50 p-2 rounded text-center border border-slate-600">P - Productivity</div>
               <div className="bg-slate-800/50 p-2 rounded text-center border border-slate-600">E - Environment</div>
+              <div className="bg-slate-800/50 p-2 rounded text-center border border-slate-600">P - People Dev.</div>
             </div>
           </div>
 

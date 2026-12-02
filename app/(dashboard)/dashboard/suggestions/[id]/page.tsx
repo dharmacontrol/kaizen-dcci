@@ -24,6 +24,13 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { getCategoryMeta, isCostCategory } from "@/lib/suggestionConstants";
 import { extractId } from "@/lib/authzHelpers";
+import {
+  ASSESSMENT_CRITERIA_A,
+  KOLOM_A_MAX_SCORE,
+  getCriterionOption,
+  isKolomAComplete,
+  validateKolomAAssessment,
+} from "@/lib/assessmentRubric";
 
 const EMPTY_ASSESSMENT = {
   original: 0,
@@ -175,23 +182,20 @@ export default function SuggestionDetailPage() {
     e.preventDefault();
 
     const { original, hoshinKanri, yokoten, sqcdmpe, costImpact } = assessmentData;
-    const totalKolom1 = original + hoshinKanri + yokoten;
+    const kolomACheck = validateKolomAAssessment({ original, hoshinKanri, yokoten });
+    if (!kolomACheck.ok) {
+      alert(kolomACheck.error);
+      return;
+    }
+
+    const totalKolom1 =
+      kolomACheck.values.original +
+      kolomACheck.values.hoshinKanri +
+      kolomACheck.values.yokoten;
     const totalSQCDMPE = Object.values(sqcdmpe).reduce((a, b) => a + b, 0);
 
-    if (original > 25) {
-      alert("Nilai Original maksimal 25.");
-      return;
-    }
-    if (hoshinKanri > 20) {
-      alert("Nilai Hoshin Kanri maksimal 20.");
-      return;
-    }
-    if (yokoten > 15) {
-      alert("Nilai Yokoten maksimal 15.");
-      return;
-    }
-    if (totalKolom1 > 60) {
-      alert("Total Kolom Penilaian #1 tidak boleh melebihi 60 poin.");
+    if (totalKolom1 > KOLOM_A_MAX_SCORE) {
+      alert(`Total Kolom Penilaian #1 tidak boleh melebihi ${KOLOM_A_MAX_SCORE} poin.`);
       return;
     }
     if (totalSQCDMPE > 40) {
@@ -304,6 +308,7 @@ export default function SuggestionDetailPage() {
   const isCostSuggestion = isCostCategory(suggestion.category);
 
   const totalKolom1 = assessmentData.original + assessmentData.hoshinKanri + assessmentData.yokoten;
+  const kolomAComplete = isKolomAComplete(assessmentData);
   const totalSQCDMPE = Object.values(assessmentData.sqcdmpe).reduce((a, b) => a + b, 0);
   const totalKeseluruhan = totalKolom1 + totalSQCDMPE;
 
@@ -567,22 +572,30 @@ export default function SuggestionDetailPage() {
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="bg-gray-50 rounded-2xl p-4 border border-gray-100 space-y-3">
-                    <h4 className="text-sm font-bold text-slate-700 mb-2 border-b border-gray-200 pb-2">A. Kriteria Penilaian (Maks 60)</h4>
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="text-gray-600">Original</span>
-                      <span className="font-bold text-slate-800">{suggestion.assessment.original || 0} <span className="text-gray-400 font-normal">/ 25</span></span>
-                    </div>
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="text-gray-600">Hoshin Kanri</span>
-                      <span className="font-bold text-slate-800">{suggestion.assessment.hoshinKanri || 0} <span className="text-gray-400 font-normal">/ 20</span></span>
-                    </div>
-                    <div className="flex justify-between items-center text-sm">
-                      <span className="text-gray-600">Yokoten</span>
-                      <span className="font-bold text-slate-800">{suggestion.assessment.yokoten || 0} <span className="text-gray-400 font-normal">/ 15</span></span>
-                    </div>
+                    <h4 className="text-sm font-bold text-slate-700 mb-2 border-b border-gray-200 pb-2">A. Kriteria Penilaian (Maks {KOLOM_A_MAX_SCORE})</h4>
+                    {ASSESSMENT_CRITERIA_A.map((criterion) => {
+                      const score = Number(suggestion.assessment?.[criterion.key] || 0);
+                      const matchedOption = getCriterionOption(criterion.key, score);
+                      return (
+                        <div key={criterion.key} className="flex justify-between items-start gap-3 text-sm">
+                          <div>
+                            <span className="text-gray-700 font-medium">{criterion.label}</span>
+                            {matchedOption && (
+                              <p className="text-xs text-gray-500 mt-0.5">{matchedOption.label}</p>
+                            )}
+                          </div>
+                          <span className="font-bold text-slate-800 shrink-0">
+                            {score} <span className="text-gray-400 font-normal">/ {criterion.max}</span>
+                          </span>
+                        </div>
+                      );
+                    })}
                     <div className="flex justify-between items-center text-sm pt-2 border-t border-gray-200">
                       <span className="text-gray-700 font-bold">Subtotal</span>
-                      <span className="font-bold text-indigo-600">{(suggestion.assessment.original || 0) + (suggestion.assessment.hoshinKanri || 0) + (suggestion.assessment.yokoten || 0)} <span className="text-gray-400 font-normal">/ 60</span></span>
+                      <span className="font-bold text-indigo-600">
+                        {(suggestion.assessment.original || 0) + (suggestion.assessment.hoshinKanri || 0) + (suggestion.assessment.yokoten || 0)}{" "}
+                        <span className="text-gray-400 font-normal">/ {KOLOM_A_MAX_SCORE}</span>
+                      </span>
                     </div>
                   </div>
 
@@ -941,12 +954,26 @@ export default function SuggestionDetailPage() {
                 {showGuidance && (
                   <div className="p-4 pt-0 text-sm text-slate-700 space-y-4 border-t border-blue-100/50 mt-2">
                     <div>
-                      <h5 className="font-bold mb-1">A. Kriteria Penilaian (Maks 60 Poin)</h5>
-                      <ul className="list-disc pl-5 space-y-1 text-gray-600">
-                        <li><strong>Original (Maks 25):</strong> Ide murni, baru, dan tingkat kreativitas tinggi.</li>
-                        <li><strong>Hoshin Kanri (Maks 20):</strong> Keselarasan ide dengan target/KPI perusahaan atau departemen.</li>
-                        <li><strong>Yokoten (Maks 15):</strong> Potensi atau hasil dari penyebaran/penerapan ide di area atau mesin lain.</li>
-                      </ul>
+                      <h5 className="font-bold mb-2">A. Kriteria Penilaian (Maks {KOLOM_A_MAX_SCORE} Poin)</h5>
+                      <div className="space-y-2.5">
+                        {ASSESSMENT_CRITERIA_A.map((criterion) => (
+                          <div key={criterion.key} className="bg-white rounded-lg p-3 border border-blue-100/70">
+                            <p className="font-bold text-slate-800 text-xs uppercase tracking-wide mb-1.5">
+                              {criterion.number}. {criterion.label} (Maks {criterion.max} Poin)
+                            </p>
+                            <ul className="space-y-1 text-xs text-gray-600">
+                              {criterion.options.map((opt) => (
+                                <li key={opt.score} className="flex items-start gap-2">
+                                  <span className="font-bold text-blue-700 shrink-0 w-14">
+                                    {opt.score} Poin:
+                                  </span>
+                                  <span>{opt.label}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                     <div>
                       <h5 className="font-bold mb-1">B. Dampak SQCDMPE+P (Skala 1-5)</h5>
@@ -969,35 +996,101 @@ export default function SuggestionDetailPage() {
                 <div>
                   <h4 className="font-bold text-slate-800 mb-4 pb-2 border-b border-gray-100 flex justify-between items-end">
                     <span>A. Kriteria Penilaian</span>
-                    <span className="text-xs font-medium text-gray-500 font-sans">Total Maksimal 60 Poin</span>
+                    <span className="text-xs font-medium text-gray-500 font-sans">Pilih satu opsi per kriteria (Maks {KOLOM_A_MAX_SCORE} Poin)</span>
                   </h4>
                   <div className="space-y-4">
-                    {[
-                      { key: 'original', label: '1. Original', desc: 'Keaslian ide dan kreativitas improvement', max: 25 },
-                      { key: 'hoshinKanri', label: '2. Hoshin Kanri', desc: 'Tingkat keselarasan dengan target perusahaan', max: 20 },
-                      { key: 'yokoten', label: '3. Yokoten', desc: 'Hasil pengembangan atau penyebaran horizontal dari kaizen', max: 15 }
-                    ].map(item => (
-                      <div key={item.key} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-gray-50 border border-gray-100">
-                        <div className="flex-1">
-                          <label className="block text-sm font-bold text-slate-700">{item.label}</label>
-                          <p className="text-xs text-gray-500 mt-1">{item.desc}</p>
+                    {ASSESSMENT_CRITERIA_A.map((criterion) => {
+                      const selectedScore = assessmentData[criterion.key];
+                      const selectedOption = getCriterionOption(criterion.key, selectedScore);
+                      return (
+                        <div key={criterion.key} className="p-4 rounded-xl bg-gray-50 border border-gray-100 space-y-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <span className="block text-sm font-bold text-slate-800">
+                                {criterion.number}. {criterion.label}
+                              </span>
+                              <p className="text-xs text-gray-500 mt-0.5">{criterion.description}</p>
+                            </div>
+                            <span
+                              className={`text-xs font-bold px-2.5 py-1 rounded-lg border shrink-0 ${
+                                selectedOption
+                                  ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                  : "bg-amber-50 text-amber-700 border-amber-200"
+                              }`}
+                            >
+                              {selectedOption ? `${selectedScore} / ${criterion.max} Poin` : `Belum dipilih (Maks ${criterion.max})`}
+                            </span>
+                          </div>
+
+                          <div
+                            role="radiogroup"
+                            aria-label={`${criterion.number}. ${criterion.label}`}
+                            className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                          >
+                            {criterion.options.map((opt) => {
+                              const isSelected = selectedScore === opt.score;
+                              return (
+                                <button
+                                  key={opt.score}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={isSelected}
+                                  onClick={() =>
+                                    setAssessmentData((prev) => ({
+                                      ...prev,
+                                      [criterion.key]: opt.score,
+                                    }))
+                                  }
+                                  className={`p-3 rounded-xl border text-left transition-all flex flex-col justify-between gap-2 ${
+                                    isSelected
+                                      ? "bg-primary/5 border-primary ring-2 ring-primary/20 shadow-sm"
+                                      : "bg-white border-gray-200 hover:border-primary/40 hover:bg-blue-50/30"
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2 w-full">
+                                    <span
+                                      className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold ${
+                                        isSelected
+                                          ? "bg-primary text-white"
+                                          : "bg-slate-100 text-slate-700"
+                                      }`}
+                                    >
+                                      {opt.score} Poin
+                                    </span>
+                                    <span
+                                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                        isSelected ? "border-primary bg-primary" : "border-gray-300 bg-white"
+                                      }`}
+                                    >
+                                      {isSelected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                                    </span>
+                                  </div>
+                                  <p
+                                    className={`text-xs leading-snug ${
+                                      isSelected ? "font-semibold text-slate-900" : "text-gray-600"
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="number" min="0" max={item.max} required
-                            className="w-20 text-center px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary font-bold text-slate-800"
-                            value={(assessmentData as any)[item.key]}
-                            onChange={(e) => setAssessmentData({...assessmentData, [item.key]: parseInt(e.target.value) || 0})}
-                          />
-                          <span className="text-xs font-bold text-gray-400 uppercase">/ {item.max}</span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                   <div className="mt-4 p-3 rounded-lg bg-indigo-50 border border-indigo-100 flex justify-between items-center">
-                    <span className="text-sm font-bold text-indigo-800">Subtotal Kriteria:</span>
-                    <span className={`text-lg font-bold font-display ${totalKolom1 > 60 ? 'text-red-500' : 'text-indigo-600'}`}>
-                      {totalKolom1} <span className="text-sm font-sans text-indigo-400">/ 60</span>
+                    <div>
+                      <span className="text-sm font-bold text-indigo-800">Subtotal Kriteria:</span>
+                      {!kolomAComplete && (
+                        <p className="text-xs text-amber-700 mt-0.5">
+                          Pilih semua 3 kriteria di atas sebelum menyetujui ide.
+                        </p>
+                      )}
+                    </div>
+                    <span className={`text-lg font-bold font-display ${totalKolom1 > KOLOM_A_MAX_SCORE ? 'text-red-500' : 'text-indigo-600'}`}>
+                      {totalKolom1} <span className="text-sm font-sans text-indigo-400">/ {KOLOM_A_MAX_SCORE}</span>
                     </span>
                   </div>
                 </div>
@@ -1098,8 +1191,8 @@ export default function SuggestionDetailPage() {
                 </button>
                 <button
                   type="submit" form="assessmentForm"
-                  disabled={reviewAction === "approve" || totalSQCDMPE > 40 || totalKolom1 > 60}
-                  className="px-6 py-2.5 rounded-xl font-bold text-white bg-primary hover:bg-blue-700 transition-all shadow-sm hover:shadow-md disabled:opacity-50 flex items-center gap-2"
+                  disabled={reviewAction === "approve" || !kolomAComplete || totalSQCDMPE > 40 || totalKolom1 > KOLOM_A_MAX_SCORE}
+                  className="px-6 py-2.5 rounded-xl font-bold text-white bg-primary hover:bg-blue-700 transition-all shadow-sm hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                   <CheckCircle className="w-5 h-5" />
                   {reviewAction === "approve" ? "Memproses..." : "Approve Ide"}

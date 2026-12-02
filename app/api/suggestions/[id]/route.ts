@@ -23,6 +23,7 @@ import {
   validateReviewDecisionPayload,
   validateReviewStatusTransition,
 } from "@/lib/authz";
+import { validateKolomAAssessment } from "@/lib/assessmentRubric";
 
 // Same cap enforced client-side in components/suggestions/SuggestionWizard.tsx
 // (MAX_ADDITIONAL_IMAGES) and in the sibling POST handler's per-request check.
@@ -111,49 +112,65 @@ export async function PATCH(req: NextRequest, context: { params: any }) {
       );
     }
 
-    suggestion.status = status;
-
     let bonusPoints = 0;
     if (status === "Approved") {
-      if (assessment) {
-        suggestion.assessment = {
-          ...assessment,
-          notes: validation.normalizedNote,
-        };
-        const sqcdmpe = assessment.sqcdmpe || {};
-        bonusPoints = 
-          (assessment.original || 0) +
-          (assessment.hoshinKanri || 0) +
-          (assessment.yokoten || 0) +
-          (sqcdmpe.safety || 0) +
-          (sqcdmpe.quality || 0) +
-          (sqcdmpe.cost || 0) +
-          (sqcdmpe.delivery || 0) +
-          (sqcdmpe.morale || 0) +
-          (sqcdmpe.productivity || 0) +
-          (sqcdmpe.environment || 0) +
-          (sqcdmpe.peopleDevelopment || 0);
-      } else {
-        if (validation.normalizedNote) {
-          suggestion.assessment = {
-            original: 0,
-            hoshinKanri: 0,
-            yokoten: 0,
-            sqcdmpe: {
-              safety: 0,
-              quality: 0,
-              cost: 0,
-              delivery: 0,
-              morale: 0,
-              productivity: 0,
-              environment: 0,
-              peopleDevelopment: 0,
-            },
-            notes: validation.normalizedNote,
-          };
-        }
-        bonusPoints = 0;
+      const kolomACheck = validateKolomAAssessment(assessment);
+      if (!kolomACheck.ok) {
+        return NextResponse.json({ error: kolomACheck.error }, { status: 400 });
       }
+
+      const rawSqcdmpe = (assessment?.sqcdmpe ?? {}) as Record<string, unknown>;
+      const sqcdmpeKeys = [
+        "safety",
+        "quality",
+        "cost",
+        "delivery",
+        "morale",
+        "productivity",
+        "environment",
+        "peopleDevelopment",
+      ] as const;
+      const sanitizedSqcdmpe = {
+        safety: 0,
+        quality: 0,
+        cost: 0,
+        delivery: 0,
+        morale: 0,
+        productivity: 0,
+        environment: 0,
+        peopleDevelopment: 0,
+      };
+      for (const key of sqcdmpeKeys) {
+        const val = Number(rawSqcdmpe[key] ?? 0);
+        if (!Number.isInteger(val) || val < 0 || val > 5) {
+          return NextResponse.json(
+            { error: `Nilai SQCDMPE (${key}) harus berupa bilangan bulat 0 sampai 5.` },
+            { status: 400 }
+          );
+        }
+        sanitizedSqcdmpe[key] = val;
+      }
+
+      const totalSqcdmpe = Object.values(sanitizedSqcdmpe).reduce((a, b) => a + b, 0);
+      if (totalSqcdmpe > 40) {
+        return NextResponse.json(
+          { error: "Total Dampak Improvement (SQCDMPE+P) tidak boleh melebihi 40 poin." },
+          { status: 400 }
+        );
+      }
+
+      suggestion.assessment = {
+        original: kolomACheck.values.original,
+        hoshinKanri: kolomACheck.values.hoshinKanri,
+        yokoten: kolomACheck.values.yokoten,
+        sqcdmpe: sanitizedSqcdmpe,
+        notes: validation.normalizedNote,
+      };
+      bonusPoints =
+        kolomACheck.values.original +
+        kolomACheck.values.hoshinKanri +
+        kolomACheck.values.yokoten +
+        totalSqcdmpe;
 
       suggestion.pointsAwarded += bonusPoints;
       
@@ -177,6 +194,8 @@ export async function PATCH(req: NextRequest, context: { params: any }) {
         period: period
       });
     }
+
+    suggestion.status = status;
 
     if (costImpact !== undefined && !isNaN(Number(costImpact))) {
       suggestion.costImpact = Number(costImpact);
